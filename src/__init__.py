@@ -4,6 +4,7 @@ Agent Pool - Python 版本
 智能 Agent 池管理系统，支持动态编排、持久化记忆、智能匹配。
 """
 
+from .logger import logger, setup_logging
 from .config import *
 from .database import *
 from .embedding import *
@@ -15,6 +16,10 @@ from .orchestrator import orchestrator, Orchestrator
 
 __version__ = "1.0.0"
 __all__ = [
+    # 日志
+    "logger",
+    "setup_logging",
+
     # 配置
     "POOL_DIR",
     "DB_PATH",
@@ -23,16 +28,16 @@ __all__ = [
     "REUSE_THRESHOLD",
     "BORROW_THRESHOLD",
     "CAPABILITIES",
-    
+
     # 数据库
     "get_db_connection",
     "db_transaction",
     "db_cursor",
-    
+
     # Embedding
     "get_embedding",
     "cosine_similarity",
-    
+
     # 核心组件
     "registry",
     "Registry",
@@ -47,4 +52,4 @@ __all__ = [
     "Orchestrator",
 ]
 
-print(f"[agent-pool] v{__version__} 已加载")
+logger.info(f"v{__version__} 已加载")
