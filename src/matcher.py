@@ -14,6 +14,7 @@ import json
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 
+from logger import logger
 from config import (
     REUSE_THRESHOLD,
     BORROW_THRESHOLD,
@@ -95,27 +96,27 @@ class SmartMatcher:
         # ========================================
         # 阶段 1: 任务特征分析
         # ========================================
-        print("[Matcher] 阶段1: 分析任务特征...")
+        logger.info("阶段1: 分析任务特征...")
         task_features = task_analyzer.analyze(task_description, required_capabilities)
-        
+
         # 如果有工作流上下文，标记
         if workflow_context:
             task_features.has_workflow_context = True
             task_features.workflow_name = workflow_context.get("workflow_name")
-        
-        print(f"  复杂度: {task_features.complexity}")
-        print(f"  领域: {task_features.detected_domains}")
-        print(f"  置信度: {task_features.confidence:.2f}")
+
+        logger.info(f"  复杂度: {task_features.complexity}")
+        logger.info(f"  领域: {task_features.detected_domains}")
+        logger.info(f"  置信度: {task_features.confidence:.2f}")
         
         # ========================================
         # 阶段 2: 查找专家 Agent
         # ========================================
-        print("[Matcher] 阶段2: 查找专家 Agent...")
+        logger.info("阶段2: 查找专家 Agent...")
         workflow_name = workflow_context.get("workflow_name") if workflow_context else None
         specialist = self._find_specialist(task_features, workflow_name)
-        
+
         if specialist:
-            print(f"  找到专家: {specialist['id']}")
+            logger.info(f"  找到专家: {specialist['id']}")
             return MatchResult(
                 strategy="reuse_specialist",
                 agent_id=specialist["id"],
@@ -128,14 +129,14 @@ class SmartMatcher:
         # ========================================
         # 阶段 3: 检查是否应该创建专家
         # ========================================
-        print("[Matcher] 阶段3: 检查专业化条件...")
+        logger.info("阶段3: 检查专业化条件...")
         spec_decision = specialization_trigger.should_create_specialist(
             task_features,
             matched_agent_id=None
         )
-        
+
         if spec_decision.should_create:
-            print(f"  满足专业化条件: {spec_decision.reason}")
+            logger.info(f"  满足专业化条件: {spec_decision.reason}")
             # 先尝试 BORROW 配置
             borrowed_config = self._try_borrow_for_specialist(
                 task_description,
@@ -154,7 +155,7 @@ class SmartMatcher:
         # ========================================
         # 阶段 4: 标准匹配流程
         # ========================================
-        print("[Matcher] 阶段4: 标准匹配流程...")
+        logger.info("阶段4: 标准匹配流程...")
         return self._standard_match(
             task_description,
             required_capabilities,
@@ -252,20 +253,20 @@ class SmartMatcher:
         # ========================================
         # 阶段 A: 多维度综合搜索
         # ========================================
-        print("[Matcher] 阶段 A: 多维度综合搜索...")
-        
+        logger.info("阶段 A: 多维度综合搜索...")
+
         # 1. 推断角色和人格
         role = self._infer_role_from_features(task_features)
         personality = self._infer_personality_from_features(task_features)
         task_type = task_features.task_type
-        
-        print(f"  推断角色: {role}")
-        print(f"  推断人格: {personality}")
-        print(f"  任务类型: {task_type}")
-        
+
+        logger.info(f"  推断角色: {role}")
+        logger.info(f"  推断人格: {personality}")
+        logger.info(f"  任务类型: {task_type}")
+
         # 2. 调用增强搜索（完整4维度）
         comprehensive_results = []
-        
+
         try:
             comprehensive_results = enhanced_search.search_comprehensive(
                 role=role,
@@ -275,13 +276,13 @@ class SmartMatcher:
                 required_capabilities=required_capabilities,
                 weights=COMPREHENSIVE_WEIGHTS
             )
-            print(f"  找到 {len(comprehensive_results)} 个候选 Agent")
+            logger.info(f"  找到 {len(comprehensive_results)} 个候选 Agent")
         except Exception as e:
-            print(f"  [!] 增强搜索失败: {e}，回退到描述搜索")
-        
+            logger.error(f"  增强搜索失败: {e}，回退到描述搜索")
+
         # 3. 如果增强搜索无结果，回退到描述搜索
         if not comprehensive_results:
-            print("[Matcher] 回退到描述搜索...")
+            logger.info("回退到描述搜索...")
             comprehensive_results = self._fallback_description_search(
                 task_description, required_capabilities
             )
@@ -319,8 +320,8 @@ class SmartMatcher:
         best = comprehensive_results[0]
         similarity = best.get("similarity", 0.0)
         agent_id = best.get("agent_id")
-        
-        print(f"  最佳匹配: {agent_id} (相似度: {similarity:.4f})")
+
+        logger.info(f"  最佳匹配: {agent_id} (相似度: {similarity:.4f})")
         
         # ========================================
         # 阶段 B: 策略选择
@@ -333,8 +334,8 @@ class SmartMatcher:
         # 使用固定阈值（禁止根据复杂度调整）
         reuse_threshold = 0.75
         borrow_threshold = 0.60
-        
-        print(f"  固定阈值: REUSE={reuse_threshold}, BORROW={borrow_threshold}")
+
+        logger.info(f"  固定阈值: REUSE={reuse_threshold}, BORROW={borrow_threshold}")
         
         # 获取相似度分解信息（如果有）
         breakdown = best.get("breakdown")
@@ -588,8 +589,8 @@ def match(task_description: str,
 # ============================================================
 
 if __name__ == "__main__":
-    print("[*] 测试 SmartMatcher...")
-    
+    logger.info("测试 SmartMatcher...")
+
     test_cases = [
         "读取文件 /etc/passwd 并显示内容",
         "解析日期范围 20260411 到 20260415 并生成日期列表文件",
@@ -598,18 +599,18 @@ if __name__ == "__main__":
         "检测代码中的敏感凭证泄露",
         "工作流: 资产收集流程 步骤 1.1 解析日期范围",
     ]
-    
+
     for desc in test_cases:
-        print(f"\n{'='*60}")
-        print(f"任务: {desc}")
-        
+        logger.info(f"\n{'='*60}")
+        logger.info(f"任务: {desc}")
+
         result = matcher.match(desc)
-        
-        print(f"策略: {result.strategy}")
-        print(f"相似度: {result.similarity:.4f}")
-        print(f"消息: {result.message}")
+
+        logger.info(f"策略: {result.strategy}")
+        logger.info(f"相似度: {result.similarity:.4f}")
+        logger.info(f"消息: {result.message}")
         if result.agent_id:
-            print(f"Agent ID: {result.agent_id}")
-    
-    print(f"\n{'='*60}")
-    print("[✓] SmartMatcher 测试完成")
+            logger.info(f"Agent ID: {result.agent_id}")
+
+    logger.info(f"\n{'='*60}")
+    logger.info("SmartMatcher 测试完成")
