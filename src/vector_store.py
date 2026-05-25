@@ -80,7 +80,7 @@ class VectorStore:
                 :capabilities, :capabilities_embedding, :keywords, :stats,
                 :history, :created_at, :updated_at
             )
-        """, tuple(data.values()))
+        """, data)
         
         return True
     

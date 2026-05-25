@@ -69,7 +69,7 @@ def db_cursor():
         conn.close()
 
 
-def execute_query(sql: str, params: tuple = (), fetch: str = "all") -> list:
+def execute_query(sql: str, params: tuple | dict = (), fetch: str = "all") -> list:
     """
     执行查询并返回结果
     
@@ -92,7 +92,7 @@ def execute_query(sql: str, params: tuple = (), fetch: str = "all") -> list:
             return []
 
 
-def execute_insert(sql: str, params: tuple = ()) -> int:
+def execute_insert(sql: str, params: tuple | dict = ()) -> int:
     """
     执行插入并返回 lastrowid
     
@@ -109,7 +109,7 @@ def execute_insert(sql: str, params: tuple = ()) -> int:
         return cursor.lastrowid
 
 
-def execute_update(sql: str, params: tuple = ()) -> int:
+def execute_update(sql: str, params: tuple | dict = ()) -> int:
     """
     执行更新并返回影响行数
     

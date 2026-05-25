@@ -90,7 +90,7 @@ class Registry:
                 :status, :total_tasks, :success_rate, :avg_duration, :evolvable,
                 :optimized_by_evolver, :is_specialist, :specialization_domain
             )
-        """, tuple(data.values()))
+        """, data)
         
         # 自动同步到向量存储
         self._sync_to_vector_store(agent_data)
