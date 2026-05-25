@@ -36,7 +36,8 @@ plan = orch.execute(
 
 # 验证结构
 assert plan["type"] == "execution_plan", f"类型错误: {plan['type']}"
-assert plan["strategy"] == "reuse", f"策略错误: {plan['strategy']}"
+# reuse 或 reuse_specialist 都表示复用策略
+assert plan["strategy"] in ["reuse", "reuse_specialist"], f"策略错误: {plan['strategy']}"
 assert "agent_id" in plan, "缺少 agent_id"
 assert plan["execution"]["tool"] == "delegate_task", f"工具错误: {plan['execution']['tool']}"
 

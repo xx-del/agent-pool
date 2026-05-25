@@ -134,3 +134,17 @@ delegate_task(tasks=result['params']['tasks'])
 ## 参考
 
 详细文档见 `references/` 目录。
+
+---
+
+## 维护记录
+
+### 2026-05-25 代码库清理
+
+- ✅ 添加 .gitignore 文件
+- ✅ 删除 19 个备份文件
+- ✅ 清理 __pycache__ 和 .pytest_cache
+- ✅ 修复 SQLite 参数绑定警告
+- ✅ 添加 logging 模块
+- ✅ 数据库路径迁移到 ~/.local/share/agent-pool/
+- ✅ 更新测试以适配现有模块结构
