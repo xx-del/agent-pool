@@ -7,13 +7,12 @@ Agent Pool - Logger 模块
 
 import logging
 import sys
-from pathlib import Path
 
 # 创建 logger
 logger = logging.getLogger("agent_pool")
 
 # 配置 handler
-def setup_logging(level: int = logging.INFO, log_file: str = None):
+def setup_logging(level: int = logging.INFO, log_file: str | None = None):
     """
     配置日志
 
@@ -22,6 +21,10 @@ def setup_logging(level: int = logging.INFO, log_file: str = None):
         log_file: 日志文件路径（可选）
     """
     logger.setLevel(level)
+    logger.propagate = False  # Prevent propagation to root logger
+
+    # Clear existing handlers to prevent duplicates
+    logger.handlers.clear()
 
     # 控制台 handler
     console_handler = logging.StreamHandler(sys.stdout)
@@ -34,7 +37,7 @@ def setup_logging(level: int = logging.INFO, log_file: str = None):
 
     # 文件 handler（可选）
     if log_file:
-        file_handler = logging.FileHandler(log_file)
+        file_handler = logging.FileHandler(log_file, encoding='utf-8')
         file_handler.setLevel(level)
         file_format = logging.Formatter(
             '%(asctime)s [%(name)s] %(levelname)s: %(message)s'
