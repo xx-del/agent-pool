@@ -14,12 +14,16 @@ import json
 # ============================================================
 # 路径配置
 # ============================================================
-POOL_DIR = Path.home() / ".hermes" / "agents-pool"
+# 数据目录：XDG-compliant user data directory
+DATA_DIR = Path.home() / ".local" / "share" / "agent-pool"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+POOL_DIR = DATA_DIR  # Keep for backward compatibility
 OLD_POOL_DIR = Path.home() / ".hermes" / "skills" / "openclaw-imports" / "agent-pool" / "pool"
 
-DB_PATH = POOL_DIR / "agent_pool.db"
-AGENTS_DIR = POOL_DIR / "agents"
-LOGS_DIR = POOL_DIR / "logs"
+DB_PATH = DATA_DIR / "agent_pool.db"
+AGENTS_DIR = DATA_DIR / "agents"
+LOGS_DIR = DATA_DIR / "logs"
 
 # 旧数据文件路径（用于迁移）
 OLD_CONFIG_FILE = OLD_POOL_DIR / "config.json"

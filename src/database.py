@@ -11,9 +11,12 @@ from typing import Optional
 from contextlib import contextmanager
 
 
-# 数据库路径
-POOL_DIR = Path.home() / ".hermes" / "agents-pool"
-DB_PATH = POOL_DIR / "agent_pool.db"
+# 数据库路径：XDG-compliant user data directory
+DATA_DIR = Path.home() / ".local" / "share" / "agent-pool"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+POOL_DIR = DATA_DIR  # Keep for backward compatibility
+DB_PATH = DATA_DIR / "agent_pool.db"
 
 
 def get_db_connection() -> sqlite3.Connection:
