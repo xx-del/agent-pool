@@ -12,6 +12,140 @@ from contextlib import contextmanager
 from config import DB_PATH, POOL_DIR
 
 
+def init_db() -> None:
+    """
+    初始化数据库，创建所有必要的表
+
+    如果表已存在则跳过。
+    """
+    POOL_DIR.mkdir(parents=True, exist_ok=True)
+
+    with db_transaction() as conn:
+        cursor = conn.cursor()
+
+        # 创建 agents 表
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS agents (
+                id TEXT PRIMARY KEY,
+                name TEXT,
+                role TEXT,
+                personality TEXT,
+                personality_desc TEXT,
+                style TEXT,
+                style_desc TEXT,
+                "values" TEXT,
+                values_desc TEXT,
+                description TEXT,
+                model TEXT,
+                skills TEXT,
+                capabilities TEXT,
+                preferences TEXT,
+                keywords TEXT,
+                field_prompts TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                last_used TEXT,
+                status TEXT DEFAULT 'active',
+                total_tasks INTEGER DEFAULT 0,
+                success_rate REAL DEFAULT 0.0,
+                avg_duration REAL DEFAULT 0.0,
+                evolvable INTEGER DEFAULT 1,
+                optimized_by_evolver TEXT,
+                is_specialist INTEGER DEFAULT 0,
+                specialization_domain TEXT,
+                source_workflow TEXT
+            )
+        """)
+
+        # 创建 vectors 表
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS vectors (
+                agent_id TEXT PRIMARY KEY,
+                description_embedding BLOB,
+                capabilities_embedding BLOB,
+                keywords_embedding BLOB,
+                role TEXT,
+                role_embedding BLOB,
+                personality TEXT,
+                personality_embedding BLOB,
+                agent_values TEXT,
+                values_embedding BLOB,
+                style TEXT,
+                task_types TEXT,
+                task_types_embedding BLOB,
+                expertise_score REAL DEFAULT 0.0,
+                identity_embedding BLOB,
+                experience_embedding BLOB,
+                updated_at TEXT
+            )
+        """)
+
+        # 创建 memory 表
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS memory (
+                agent_id TEXT,
+                key TEXT,
+                value TEXT,
+                created_at TEXT,
+                PRIMARY KEY (agent_id, key)
+            )
+        """)
+
+        # 创建 stats 表
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS stats (
+                agent_id TEXT PRIMARY KEY,
+                total_tasks INTEGER DEFAULT 0,
+                success_count INTEGER DEFAULT 0,
+                total_duration REAL DEFAULT 0,
+                success_rate REAL DEFAULT 0,
+                avg_duration REAL DEFAULT 0,
+                last_task_at TEXT
+            )
+        """)
+
+        # 创建 tasks 表
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS tasks (
+                task_id TEXT PRIMARY KEY,
+                agent_id TEXT,
+                timestamp TEXT,
+                status TEXT,
+                strategy TEXT,
+                duration REAL,
+                error TEXT,
+                error_message TEXT
+            )
+        """)
+
+        # 创建 embedding_cache 表
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS embedding_cache (
+                text_hash TEXT PRIMARY KEY,
+                embedding BLOB,
+                created_at TEXT
+            )
+        """)
+
+        # 创建 optimization_lineage 表
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS optimization_lineage (
+                optimization_id TEXT PRIMARY KEY,
+                agent_id TEXT,
+                source TEXT,
+                related_experiences TEXT,
+                effect_verified INTEGER DEFAULT 0,
+                rollback_available INTEGER DEFAULT 1,
+                created_at TEXT
+            )
+        """)
+
+        # 创建索引
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_agents_status ON agents(status)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_agents_role ON agents(role)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_agents_is_specialist ON agents(is_specialist)")
+
+
 def get_db_connection() -> sqlite3.Connection:
     """
     获取数据库连接
