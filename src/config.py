@@ -25,6 +25,25 @@ DB_PATH = DATA_DIR / "agent_pool.db"
 AGENTS_DIR = DATA_DIR / "agents"
 LOGS_DIR = DATA_DIR / "logs"
 
+# ============================================================
+# 数据迁移：从旧位置迁移到新位置
+# ============================================================
+# 旧数据目录（用于迁移）
+LEGACY_DATA_DIR = Path.home() / ".hermes" / "agents-pool"
+LEGACY_DB_PATH = LEGACY_DATA_DIR / "agent_pool.db"
+
+# 自动迁移：如果新位置没有数据但旧位置有数据，则迁移
+if LEGACY_DB_PATH.exists() and not DB_PATH.exists():
+    import shutil
+    print(f"[*] 检测到旧数据位置: {LEGACY_DATA_DIR}")
+    print(f"[*] 迁移数据到新位置: {DATA_DIR}")
+    try:
+        shutil.copy2(LEGACY_DB_PATH, DB_PATH)
+        print("[✓] 数据库迁移完成")
+    except Exception as e:
+        print(f"[✗] 迁移失败: {e}")
+        print(f"    请手动复制 {LEGACY_DB_PATH} 到 {DB_PATH}")
+
 # 旧数据文件路径（用于迁移）
 OLD_CONFIG_FILE = OLD_POOL_DIR / "config.json"
 OLD_VECTORS_FILE = OLD_POOL_DIR / "vectors.json"

@@ -16,9 +16,8 @@ import json
 # 导入统一定义的常量
 from constants import ROLE_COMPATIBILITY, PERSONALITY_FIT, MATCH_WEIGHTS, MATCH_THRESHOLDS
 
-# 数据库路径
-POOL_DIR = Path.home() / ".hermes" / "agents-pool"
-DB_PATH = POOL_DIR / "agent_pool.db"
+# 从 config 导入数据库路径
+from config import DB_PATH, POOL_DIR
 
 
 def migrate_database():
