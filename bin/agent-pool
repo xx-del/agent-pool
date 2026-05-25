@@ -1,0 +1,486 @@
+#!/usr/bin/env python3
+"""
+Agent Pool CLI - 主入口
+
+提供命令行接口来操作 Agent Pool。
+"""
+
+import sys
+import json
+import argparse
+from pathlib import Path
+
+# 添加 src 到路径
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
+from config import ensure_directories
+from registry import registry
+from vector_store import vector_store
+from matcher import matcher
+from generator import generator
+from orchestrator import orchestrator
+from handoff import HandoffDetector
+
+
+def cmd_init(args):
+    """初始化数据库"""
+    from database import init_database
+    init_database()
+    print("[✓] 初始化完成")
+
+
+def cmd_list(args):
+    """列出所有 Agent"""
+    agents = registry.list_agents(status=args.status)
+    
+    if not agents:
+        print("没有找到 Agent")
+        return
+    
+    print(f"\n找到 {len(agents)} 个 Agent:\n")
+    
+    for agent in agents:
+        print(f"  [{agent['id']}]")
+        print(f"    名称: {agent['name']}")
+        print(f"    角色: {agent['role']}")
+        print(f"    能力: {', '.join(agent.get('capabilities', []))}")
+        print(f"    状态: {agent['status']}")
+        print(f"    任务数: {agent.get('total_tasks', 0)}")
+        print(f"    成功率: {agent.get('success_rate', 0):.2%}")
+        print()
+
+
+def cmd_match(args):
+    """匹配 Agent"""
+    result = matcher.match(
+        args.description,
+        required_capabilities=args.capabilities.split(",") if args.capabilities else None
+    )
+    
+    print(f"\n匹配结果:")
+    print(f"  策略: {result.strategy}")
+    print(f"  相似度: {result.similarity:.4f}")
+    print(f"  Agent ID: {result.agent_id or 'N/A'}")
+    print(f"  消息: {result.message}")
+    
+    if args.verbose and result.config:
+        print(f"\n配置:")
+        print(json.dumps(result.config, indent=2, ensure_ascii=False))
+
+
+def cmd_execute(args):
+    """执行任务"""
+    result = orchestrator.execute(
+        args.description,
+        required_capabilities=args.capabilities.split(",") if args.capabilities else None,
+        model=args.model,
+        timeout=args.timeout
+    )
+    
+    # 构建符合 SKILL.md 描述的返回格式（默认输出）
+    output = {
+        "success": result.get('success', False),
+        "type": result.get('type', 'execution_plan'),
+        "agent_id": result.get('agent_id'),
+        "task_id": result.get('task_id'),
+        "strategy": result.get('strategy'),
+        "execution": result.get('execution'),
+        "pending_instructions": _build_pending_instructions(result)
+    }
+    
+    # 传递可选字段
+    if result.get('field_completion_needed'):
+        output['field_completion_needed'] = True
+        output['missing_fields'] = result.get('missing_fields', [])
+        output['field_prompts'] = result.get('field_prompts', {})
+    
+    if result.get('feedback_required'):
+        output['feedback_required'] = True
+        output['feedback_payload'] = result.get('feedback_payload', {})
+    
+    if result.get('mode_degraded'):
+        output['mode_degraded'] = True
+        output['warning'] = result.get('warning')
+    
+    # 如果指定 --json 参数，输出完整 JSON 格式
+    if getattr(args, 'json', False):
+        print(json.dumps(output, indent=2, ensure_ascii=False))
+        return
+    
+    # 默认：友好输出格式（包含 pending_instructions 和 execution）
+    print(f"\n执行结果:")
+    print(f"  成功: {output['success']}")
+    print(f"  Agent: {output['agent_id']}")
+    print(f"  策略: {output['strategy']}")
+    
+    # duration 字段可能不存在(plan 模式)
+    if 'duration' in result:
+        print(f"  耗时: {result['duration']:.2f}s")
+    
+    if output.get('mode_degraded'):
+        print(f"  ⚠️ {output.get('warning', '模式降级')}")
+    
+    if result.get('error'):
+        print(f"  错误: {result['error']}")
+    
+    # 显示 execution 信息（修复 P4）
+    if output.get('execution') and args.verbose:
+        print(f"\n执行计划:")
+        exec_plan = output['execution']
+        if exec_plan.get('type') == 'tool_call_request':
+            print(f"  工具: {exec_plan.get('tool')}")
+            params = exec_plan.get('params', {})
+            if 'goal' in params:
+                print(f"  目标: {params['goal'][:100]}...")
+            if 'toolsets' in params:
+                print(f"  工具集: {params['toolsets']}")
+    
+    # 显示 pending_instructions（修复 P2）
+    if output.get('pending_instructions'):
+        print(f"\npending_instructions:")
+        for inst in output['pending_instructions']:
+            print(f"  [{inst.get('step')}] {inst.get('action')}: {inst.get('description')}")
+    
+    if args.verbose and result.get('result'):
+        print(f"\n结果:")
+        print(json.dumps(result['result'], indent=2, ensure_ascii=False))
+
+
+def _build_pending_instructions(result: dict) -> list:
+    """构建 pending_instructions 字段"""
+    instructions = []
+    execution = result.get('execution', {})
+    
+    if execution.get('type') == 'tool_call_request':
+        params = execution.get('params', {}).copy()
+        instructions.append({
+            "step": 1,
+            "action": "delegate_task",
+            "description": "执行子 Agent 任务",
+            "params": params,
+            "output_key": "subagent_result"
+        })
+    
+    return instructions
+
+
+def cmd_generate(args):
+    """生成 Agent"""
+    agent_id = generator.generate_and_save(
+        args.description,
+        required_capabilities=args.capabilities.split(",") if args.capabilities else None,
+        model=args.model
+    )
+    
+    print(f"\n生成成功:")
+    print(f"  Agent ID: {agent_id}")
+    
+    agent = registry.get_agent(agent_id)
+    print(f"  名称: {agent['name']}")
+    print(f"  能力: {', '.join(agent.get('capabilities', []))}")
+
+
+def cmd_stats(args):
+    """显示统计"""
+    stats = registry.get_stats()
+    
+    print("\nAgent Pool 统计:")
+    for key, value in stats.items():
+        print(f"  {key}: {value}")
+
+
+def cmd_detect_handoff(args):
+    """检测 handoff 标记"""
+    detector = HandoffDetector()
+    
+    # 读取结果数据
+    if args.result.startswith('{') or args.result.startswith('['):
+        # 直接 JSON 字符串
+        try:
+            result_data = json.loads(args.result)
+        except json.JSONDecodeError as e:
+            print(f"错误: JSON 解析失败 - {e}")
+            sys.exit(1)
+    else:
+        # 文件路径
+        try:
+            with open(args.result, 'r') as f:
+                result_data = json.load(f)
+        except FileNotFoundError:
+            print(f"错误: 文件不存在 - {args.result}")
+            sys.exit(1)
+        except json.JSONDecodeError as e:
+            print(f"错误: JSON 解析失败 - {e}")
+            sys.exit(1)
+    
+    # 检测 handoff
+    handoff = detector.detect(result_data)
+    
+    output = {
+        "has_handoff": handoff is not None
+    }
+    
+    if handoff:
+        output["handoff_request"] = handoff.to_dict()
+        output["execution_plan"] = {
+            "type": "tool_call_request",
+            "tool": "delegate_task",
+            "params": {
+                "tasks": handoff.pending_tasks
+            }
+        }
+        if args.verbose:
+            print(f"\n检测到 Handoff:")
+            print(f"  Summary: {handoff.summary}")
+            print(f"  Pending tasks: {len(handoff.pending_tasks)}")
+            print(f"  Final goal: {handoff.final_goal[:50] if handoff.final_goal else '(无)'}...")
+    else:
+        if args.verbose:
+            print("\n未检测到 Handoff 标记")
+    
+    print(json.dumps(output, indent=2, ensure_ascii=False))
+
+
+def cmd_feedback(args):
+    """回传执行结果"""
+    # 解析结果数据
+    try:
+        result_data = json.loads(args.result)
+    except json.JSONDecodeError as e:
+        print(f"错误: JSON 解析失败 - {e}")
+        sys.exit(1)
+    
+    # 调用 orchestrator.feedback()
+    feedback_result = orchestrator.feedback(args.agent_id, result_data)
+    
+    print(f"\n反馈结果:")
+    print(f"  更新成功: {feedback_result['updated']}")
+    print(f"  Evolver 触发: {feedback_result['evolver_triggered']}")
+    
+    if args.verbose:
+        print(f"\n统计信息:")
+        stats = feedback_result.get('stats', {})
+        print(f"  总任务数: {stats.get('total_tasks', 0)}")
+        print(f"  成功率: {stats.get('success_rate', 0):.2%}")
+        print(f"  平均耗时: {stats.get('avg_duration', 0):.2f}s")
+        
+        if feedback_result.get('optimization'):
+            opt = feedback_result['optimization']
+            print(f"\n优化建议:")
+            print(f"  原因: {opt.get('reason', 'N/A')}")
+            if opt.get('changes'):
+                print(f"  变更: {json.dumps(opt['changes'], ensure_ascii=False)}")
+    
+    print(json.dumps(feedback_result, indent=2, ensure_ascii=False))
+
+
+def _build_feature_instructions(plan: dict, auto_handoff: bool, auto_feedback: bool) -> list:
+    """构建特性执行指令"""
+    instructions = []
+    
+    # 步骤1: 执行子 Agent
+    instructions.append({
+        "step": 1,
+        "action": "delegate_task",
+        "description": "执行子 Agent 任务",
+        "params": plan['execution']['params'],
+        "output_key": "subagent_result"
+    })
+    
+    step_num = 2
+    
+    # 步骤2: 检测 Handoff(如果启用)
+    if auto_handoff:
+        instructions.append({
+            "step": step_num,
+            "action": "detect_handoff",
+            "description": "检测 Handoff 标记",
+            "command": f"python bin/agent-pool detect-handoff --result '{{{{subagent_result}}}}'",
+            "output_key": "handoff_detection"
+        })
+        step_num += 1
+        
+        # 步骤3: 如果有 Handoff,执行并行任务
+        instructions.append({
+            "step": step_num,
+            "action": "delegate_task_if_handoff",
+            "description": "如果检测到 Handoff,执行并行任务",
+            "condition": "{{handoff_detection.has_handoff}}",
+            "params": "{{handoff_detection.execution_plan.params}}",
+            "output_key": "handoff_result"
+        })
+        step_num += 1
+    
+    # 步骤4: 回传 Feedback(如果启用)
+    if auto_feedback:
+        instructions.append({
+            "step": step_num,
+            "action": "feedback",
+            "description": "回传执行结果,触发 Evolver 优化",
+            "command": f"python bin/agent-pool feedback --agent-id '{plan['agent_id']}' --result '{{{{\"task_id\": \"{plan['task_id']}\", \"success\": {{subagent_result.success}}, \"duration\": {{subagent_result.duration}}}}}}'",
+            "output_key": "feedback_result"
+        })
+    
+    return instructions
+
+
+def cmd_execute_batch(args):
+    """批量执行任务（返回delegate_task参数）"""
+    import json
+    from orchestrator import Orchestrator
+    
+    # 解析任务列表
+    try:
+        tasks = json.loads(args.tasks)
+    except json.JSONDecodeError as e:
+        print(f"错误: JSON 解析失败 - {e}")
+        sys.exit(1)
+    
+    # 智能编排
+    orch = Orchestrator(mode='plan')
+    result = orch.batch_execute(tasks, parallel=args.parallel)
+    
+    # 输出
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print(f"\n批量执行结果:")
+        print(f"  工具: {result.get('tool')}")
+        print(f"  并行: {result.get('parallel', False)}")
+        print(f"  任务数: {len(result.get('params', {}).get('tasks', []))}")
+
+
+def cmd_execute_full(args):
+    """执行任务(自动启用所有高级特性)"""
+    
+    # 1. 获取执行计划
+    plan = orchestrator.execute(
+        args.description,
+        required_capabilities=args.capabilities.split(",") if args.capabilities else None,
+        model=args.model,
+        timeout=args.timeout
+    )
+    
+    print(f"\n[execute-full] 执行计划已生成:")
+    print(f"  Agent: {plan['agent_id']}")
+    print(f"  Task ID: {plan['task_id']}")
+    print(f"  策略: {plan['strategy']}")
+    
+    # 2. 构建完整的执行指令
+    execution_plan = {
+        "type": "execution_plan_with_features",
+        "agent_id": plan['agent_id'],
+        "task_id": plan['task_id'],
+        "strategy": plan['strategy'],
+        "execution": plan['execution'],
+        "features": {
+            "auto_handoff": args.auto_handoff,
+            "auto_feedback": args.auto_feedback
+        },
+        "pending_instructions": _build_feature_instructions(plan, args.auto_handoff, args.auto_feedback)
+    }
+    
+    print(f"\n[execute-full] 高级特性:")
+    print(f"  自动 Handoff: {args.auto_handoff}")
+    print(f"  自动 Feedback: {args.auto_feedback}")
+    print(f"  指令数量: {len(execution_plan['pending_instructions'])}")
+    
+    # 3. 输出完整执行计划
+    print("\n" + "=" * 60)
+    print("完整执行计划 (JSON):")
+    print("=" * 60)
+    print(json.dumps(execution_plan, indent=2, ensure_ascii=False))
+
+
+def main():
+    """主入口"""
+    parser = argparse.ArgumentParser(
+        description="Agent Pool CLI - 智能 Agent 池管理"
+    )
+    subparsers = parser.add_subparsers(dest="command", help="命令")
+    
+    # init
+    subparsers.add_parser("init", help="初始化数据库")
+    
+    # list
+    list_parser = subparsers.add_parser("list", help="列出所有 Agent")
+    list_parser.add_argument("--status", help="状态过滤")
+    
+    # match
+    match_parser = subparsers.add_parser("match", help="匹配 Agent")
+    match_parser.add_argument("description", help="任务描述")
+    match_parser.add_argument("--capabilities", help="所需能力(逗号分隔)")
+    match_parser.add_argument("--verbose", "-v", action="store_true", help="详细输出")
+    
+    # execute
+    exec_parser = subparsers.add_parser("execute", help="执行任务")
+    exec_parser.add_argument("description", help="任务描述")
+    exec_parser.add_argument("--capabilities", help="所需能力(逗号分隔)")
+    exec_parser.add_argument("--model", help="模型名称")
+    exec_parser.add_argument("--timeout", type=int, default=300, help="超时时间")
+    exec_parser.add_argument("--verbose", "-v", action="store_true", help="详细输出")
+    exec_parser.add_argument("--json", action="store_true", help="输出 JSON 格式（包含 pending_instructions 和 execution 字段）")
+    
+    # generate
+    gen_parser = subparsers.add_parser("generate", help="生成 Agent")
+    gen_parser.add_argument("description", help="任务描述")
+    gen_parser.add_argument("--capabilities", help="所需能力(逗号分隔)")
+    gen_parser.add_argument("--model", help="模型名称")
+    
+    # stats
+    subparsers.add_parser("stats", help="显示统计")
+    
+    # detect-handoff
+    handoff_parser = subparsers.add_parser("detect-handoff", help="检测 handoff 标记")
+    handoff_parser.add_argument("--result", required=True, help="执行结果(JSON 字符串或文件路径)")
+    handoff_parser.add_argument("--verbose", "-v", action="store_true", help="详细输出")
+    
+    # feedback
+    feedback_parser = subparsers.add_parser("feedback", help="回传执行结果")
+    feedback_parser.add_argument("--agent-id", required=True, help="Agent ID")
+    feedback_parser.add_argument("--result", required=True, help="执行结果(JSON 字符串)")
+    feedback_parser.add_argument("--verbose", "-v", action="store_true", help="详细输出")
+    
+    # execute-full
+    full_parser = subparsers.add_parser("execute-full", help="执行任务(自动启用高级特性)")
+    full_parser.add_argument("description", help="任务描述")
+    full_parser.add_argument("--capabilities", help="所需能力(逗号分隔)")
+    full_parser.add_argument("--model", help="模型名称")
+    full_parser.add_argument("--timeout", type=int, default=300, help="超时时间")
+    full_parser.add_argument("--no-handoff", dest="auto_handoff", action="store_false", help="禁用自动 Handoff")
+    full_parser.add_argument("--no-feedback", dest="auto_feedback", action="store_false", help="禁用自动 Feedback")
+    full_parser.set_defaults(auto_handoff=True, auto_feedback=True)
+    
+    # execute-batch
+    batch_parser = subparsers.add_parser("execute-batch", help="批量执行任务(返回delegate_task参数)")
+    batch_parser.add_argument("--tasks", required=True, help="任务列表(JSON字符串)")
+    batch_parser.add_argument("--parallel", action="store_true", default=True, help="并行执行(默认True)")
+    batch_parser.add_argument("--json", action="store_true", help="输出JSON格式")
+    
+    args = parser.parse_args()
+    
+    # 确保目录存在
+    ensure_directories()
+    
+    # 执行命令
+    commands = {
+        "init": cmd_init,
+        "list": cmd_list,
+        "match": cmd_match,
+        "execute": cmd_execute,
+        "generate": cmd_generate,
+        "stats": cmd_stats,
+        "detect-handoff": cmd_detect_handoff,
+        "feedback": cmd_feedback,
+        "execute-full": cmd_execute_full,
+        "execute-batch": cmd_execute_batch
+    }
+    
+    if args.command in commands:
+        commands[args.command](args)
+    else:
+        parser.print_help()
+
+
+if __name__ == "__main__":
+    main()

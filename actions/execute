@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""
+Agent Pool CLI - execute 命令
+
+执行任务的入口脚本。
+"""
+
+import sys
+import json
+from pathlib import Path
+
+# 添加 src 到路径
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
+import orchestrator
+
+def main():
+    """主入口"""
+    if len(sys.argv) < 2:
+        print("用法: execute <task_description> [--capabilities cap1,cap2] [--model model]")
+        sys.exit(1)
+    
+    # 解析参数
+    task_description = sys.argv[1]
+    capabilities = None
+    model = None
+    timeout = 300
+    
+    i = 2
+    while i < len(sys.argv):
+        if sys.argv[i] == "--capabilities" and i + 1 < len(sys.argv):
+            capabilities = sys.argv[i + 1].split(",")
+            i += 2
+        elif sys.argv[i] == "--model" and i + 1 < len(sys.argv):
+            model = sys.argv[i + 1]
+            i += 2
+        elif sys.argv[i] == "--timeout" and i + 1 < len(sys.argv):
+            timeout = int(sys.argv[i + 1])
+            i += 2
+        else:
+            i += 1
+    
+    # 执行
+    result = orchestrator.orchestrator.execute(
+        task_description,
+        required_capabilities=capabilities,
+        model=model,
+        timeout=timeout
+    )
+    
+    # 输出结果
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    
+    sys.exit(0 if result.get("success") else 1)
+
+
+if __name__ == "__main__":
+    main()

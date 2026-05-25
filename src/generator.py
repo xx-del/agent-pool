@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""
+Agent Pool - Generator 模块
+
+生成新的 Agent 配置。
+"""
+
+import json
+from datetime import datetime
+from typing import Dict, List, Any, Optional
+
+from config import (
+    DEFAULT_MODEL,
+    CAPABILITIES,
+    AGENTS_DIR
+)
+from registry import registry
+from vector_store import vector_store
+from templates import template_manager
+from prompt_templates import prompt_template_generator
+
+
+class Generator:
+    """Agent 生成器"""
+    
+    def generate(self, task_description: str,
+                 required_capabilities: List[str] = None,
+                 model: str = None,
+                 preferences: Dict = None,
+                 is_specialist: int = 0,
+                 specialization_domain: str = None,
+                 source_workflow: str = None) -> Dict[str, Any]:
+        """
+        生成新的 Agent 配置
+        
+        Args:
+            task_description: 任务描述
+            required_capabilities: 所需能力
+            model: 模型名称
+            preferences: 偏好设置
+            is_specialist: 是否为专家 Agent (0/1)
+            specialization_domain: 专业化领域
+            source_workflow: 来源工作流名称（如果有工作流上下文）
+        
+        Returns:
+            Dict: Agent 配置
+        """
+        # 生成 Agent ID
+        timestamp = datetime.now().strftime("%Y-%m-%d-%H%M%S-%f")[:26]  # 精确到微秒
+        safe_name = task_description[:30].replace(" ", "-").lower()
+        safe_name = "".join(c if c.isalnum() or c == "-" else "" for c in safe_name)
+        agent_id = f"{safe_name}-generated-{timestamp}"
+        
+        # 推断能力
+        if not required_capabilities:
+            required_capabilities = self._infer_capabilities(task_description)
+        
+        # 推断关键词
+        keywords = self._infer_keywords(task_description, required_capabilities)
+        
+        # 推断技能
+        skills = self._infer_skills(required_capabilities)
+        
+        # 获取模板推荐作为参考
+        template_rec = template_manager.recommend_template(task_description, required_capabilities)
+        
+        # 准备上下文用于生成提示词
+        context = {
+            "task_description": task_description,
+            "task_type": self._infer_task_type(task_description),
+            "required_capabilities": required_capabilities or [],
+            "time_constraint": "normal",
+            "environment": "development",
+            "risk_tolerance": "medium",
+            "receiver": "main_agent",
+            "output_usage": "direct",
+            "token_budget": "normal"
+        }
+        
+        # 生成提示词（供主 Agent 推断字段用）
+        field_prompts = prompt_template_generator.generate_all_prompts(context)
+        
+        # 构建配置（字段待补全）
+        # personality/style/values 由主 Agent 根据提示词推导，执行时补全
+        config = {
+            "id": agent_id,
+            "name": f"Generated: {task_description[:50]}",
+            "role": template_rec["role"],
+            "personality": None,  # 待补全
+            "personality_desc": None,
+            "style": None,  # 待补全
+            "style_desc": None,
+            "values": None,  # 待补全
+            "values_desc": None,
+            "field_prompts": json.dumps(field_prompts, ensure_ascii=False),
+            "description": task_description,
+            "model": model or DEFAULT_MODEL,
+            "skills": skills,
+            "capabilities": template_rec.get("capabilities", required_capabilities or []),
+            "preferences": preferences or {
+                "timeout": 300,
+                "max_retries": 3,
+                "verbose": True
+            },
+            "keywords": keywords,
+            "evolvable": True,
+            "generated": True,
+            "is_specialist": is_specialist,
+            "source_workflow": source_workflow  # 来源工作流（用于专家匹配隔离）
+        }
+        
+        # 专家 Agent 额外字段
+        if is_specialist:
+            config["specialization_domain"] = specialization_domain or self._infer_domain(task_description)
+            config["name"] = f"Specialist: {config['specialization_domain']}"
+        
+        return config
+    
+    def generate_and_save(self, task_description: str,
+                          required_capabilities: List[str] = None,
+                          model: str = None,
+                          preferences: Dict = None,
+                          is_specialist: int = 0,
+                          specialization_domain: str = None,
+                          source_workflow: str = None) -> str:
+        """
+        生成并保存 Agent
+        
+        Args:
+            task_description: 任务描述
+            required_capabilities: 所需能力
+            model: 模型名称
+            preferences: 偏好设置
+            is_specialist: 是否为专家 Agent (0/1)
+            specialization_domain: 专业化领域
+            source_workflow: 来源工作流名称（如果有工作流上下文）
+        
+        Returns:
+            str: Agent ID
+        """
+        config = self.generate(
+            task_description,
+            required_capabilities,
+            model,
+            preferences,
+            is_specialist,
+            specialization_domain,
+            source_workflow
+        )
+        
+        agent_id = registry.add_agent(config)
+        
+        # 添加向量
+        vector_store.add_vector(
+            agent_id=agent_id,
+            name=config["name"],
+            description=config["description"],
+            capabilities=config["capabilities"],
+            keywords=config["keywords"]
+        )
+        
+        return agent_id
+    
+    def _infer_capabilities(self, task_description: str) -> List[str]:
+        """
+        从任务描述推断所需能力
+        
+        Args:
+            task_description: 任务描述
+        
+        Returns:
+            List[str]: 能力列表
+        """
+        desc_lower = task_description.lower()
+        capabilities = []
+        
+        for cap_name, cap_info in CAPABILITIES.items():
+            for keyword in cap_info["keywords"]:
+                if keyword in desc_lower:
+                    capabilities.append(cap_name)
+                    break
+        
+        return list(set(capabilities))
+    
+    def _infer_keywords(self, task_description: str,
+                        capabilities: List[str]) -> List[str]:
+        """
+        推断关键词
+        
+        Args:
+            task_description: 任务描述
+            capabilities: 能力列表
+        
+        Returns:
+            List[str]: 关键词列表
+        """
+        keywords = []
+        
+        # 从能力中提取关键词
+        for cap in capabilities:
+            if cap in CAPABILITIES:
+                keywords.extend(CAPABILITIES[cap]["keywords"])
+        
+        # 从任务描述中提取重要词
+        # 简单实现：提取 4 字以上的词
+        words = task_description.split()
+        for word in words:
+            if len(word) >= 4:
+                keywords.append(word.lower())
+        
+        return list(set(keywords))
+    
+    def _infer_skills(self, capabilities: List[str]) -> List[str]:
+        """
+        根据能力推断所需技能
+        
+        Args:
+            capabilities: 能力列表
+        
+        Returns:
+            List[str]: 技能列表
+        """
+        # 能力到技能的映射
+        capability_skills = {
+            "web_research": ["web-search", "brave-search"],
+            "data_analysis": ["data-science"],
+            "code_generation": ["code-generation"],
+            "file_operations": ["filesystem"],
+            "api_integration": ["http-client"],
+            "cli_execution": ["terminal", "shell-script"],
+            "document_processing": ["document-processing"],
+            "testing": ["test-driven-development"],
+            "automation": ["automation-workflows"],
+            "security": ["security", "credential-detection-manual"],
+            "monitoring": ["monitoring"],
+            "communication": ["communication"]
+        }
+        
+        skills = []
+        for cap in capabilities:
+            if cap in capability_skills:
+                skills.extend(capability_skills[cap])
+        
+        return list(set(skills))
+    
+    def _infer_role(self, task_description: str) -> str:
+        """
+        推断 Agent 角色
+        
+        Args:
+            task_description: 任务描述
+        
+        Returns:
+            str: 角色名称
+        """
+        desc_lower = task_description.lower()
+        
+        role_keywords = {
+            "researcher": ["research", "search", "find", "lookup", "investigate"],
+            "developer": ["code", "implement", "develop", "write", "build"],
+            "analyst": ["analyze", "analyze", "process", "transform", "statistics"],
+            "executor": ["execute", "run", "perform", "complete", "do"],
+            "tester": ["test", "verify", "validate", "check"],
+            "assistant": ["help", "assist", "support", "guide"]
+        }
+        
+        for role, keywords in role_keywords.items():
+            for kw in keywords:
+                if kw in desc_lower:
+                    return role
+        
+        return "assistant"
+    
+    def _infer_domain(self, task_description: str) -> str:
+        """
+        推断专业化领域
+        
+        Args:
+            task_description: 任务描述
+        
+        Returns:
+            str: 领域名称
+        """
+        desc_lower = task_description.lower()
+        
+        domain_keywords = {
+            "asset-collection": ["asset", "资产", "收集", "收集", "scan", "扫描", "domain", "子域"],
+            "credential-detection": ["credential", "凭证", "secret", "敏感", "password", "密码"],
+            "web-reconnaissance": ["recon", "侦察", "crawl", "爬取", "spider", "蜘蛛"],
+            "vulnerability-scan": ["vuln", "漏洞", "scan", "扫描", "security", "安全"],
+            "code-analysis": ["code", "代码", "分析", "静态", "static", "review", "审计"]
+        }
+        
+        for domain, keywords in domain_keywords.items():
+            for kw in keywords:
+                if kw in desc_lower:
+                    return domain
+        
+        return "general"
+    
+    def _infer_task_type(self, task_description: str) -> str:
+        """
+        推断任务类型
+        
+        Args:
+            task_description: 任务描述
+        
+        Returns:
+            str: 任务类型
+        """
+        desc_lower = task_description.lower()
+        
+        # 任务类型关键词映射
+        type_keywords = {
+            "research": ["research", "研究", "分析", "analyze", "investigate", "调查"],
+            "execution": ["执行", "execute", "运行", "run", "deploy", "部署", "install", "安装"],
+            "testing": ["test", "测试", "验证", "verify", "audit", "审计", "review", "审查"],
+            "development": ["开发", "develop", "创建", "create", "实现", "implement", "设计", "design"],
+            "monitoring": ["监控", "monitor", "检测", "detect", "watch", "观察"]
+        }
+        
+        for task_type, keywords in type_keywords.items():
+            for kw in keywords:
+                if kw in desc_lower:
+                    return task_type
+        
+        return "general"
+
+
+# 全局实例
+generator = Generator()
+
+
+if __name__ == "__main__":
+    print("[*] 测试 Generator...")
+    
+    # 测试生成
+    task = "执行终端命令检测敏感凭证"
+    config = generator.generate(task)
+    
+    print(f"  任务: {task}")
+    print(f"  Agent ID: {config['id']}")
+    print(f"  角色: {config['role']}")
+    print(f"  能力: {config['capabilities']}")
+    print(f"  技能: {config['skills']}")
+    print(f"  关键词: {config['keywords'][:10]}...")
+    
+    print("\n[✓] Generator 测试完成")
