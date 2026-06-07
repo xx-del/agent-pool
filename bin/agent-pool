@@ -30,20 +30,28 @@ def cmd_init(args):
 
 
 def cmd_list(args):
-    """列出所有 Agent"""
-    agents = registry.list_agents(status=args.status)
+    def cmd_list(args):
+        """列出所有 agents"""
+        from src.registry import Registry
     
-    if not agents:
-        print("没有找到 Agent")
-        return
+        registry = Registry()
+        agents = registry.list_agents(status=args.status)
     
-    print(f"\n找到 {len(agents)} 个 Agent:\n")
+        print(f"找到 {len(agents)} 个 Agent:\n")
     
-    for agent in agents:
-        print(f"  [{agent['id']}]")
-        print(f"    名称: {agent['name']}")
-        print(f"    角色: {agent['role']}")
-        print(f"    能力: {', '.join(agent.get('capabilities', []))}")
+        for agent in agents:
+            print(f"  [{agent.get('id')}]")
+            print(f"    名称: {agent.get('name', 'N/A')}")
+            print(f"    角色: {agent.get('role', 'N/A')}")
+        
+            # 解析 JSON 字符串格式的 capabilities
+            caps = agent.get('capabilities', [])
+            if isinstance(caps, str):
+                try:
+                    caps = json.loads(caps)
+                except json.JSONDecodeError:
+                    caps = []
+            print(f"    能力: {', '.join(caps) if caps else 'N/A'}")
         print(f"    状态: {agent['status']}")
         print(f"    任务数: {agent.get('total_tasks', 0)}")
         print(f"    成功率: {agent.get('success_rate', 0):.2%}")
@@ -177,7 +185,15 @@ def cmd_generate(args):
     
     agent = registry.get_agent(agent_id)
     print(f"  名称: {agent['name']}")
-    print(f"  能力: {', '.join(agent.get('capabilities', []))}")
+    
+    # 解析 JSON 字符串格式的 capabilities
+    caps = agent.get('capabilities', [])
+    if isinstance(caps, str):
+        try:
+            caps = json.loads(caps)
+        except json.JSONDecodeError:
+            caps = []
+    print(f"  能力: {', '.join(caps) if caps else 'N/A'}")
 
 
 def cmd_stats(args):
