@@ -162,20 +162,65 @@ class SmartMatcher:
             exclude_ids,
             task_features
         )
-    
-    def _find_specialist(self, task_features: TaskFeatures, workflow_name: str = None) -> Optional[Dict]:
-        """查找专家 Agent
-        
+
+    def _check_agent_relevance(self, task_description: str, agent_info: str, threshold: float = 0.3) -> bool:
+        """检查 Agent 与任务描述的相关性
+
+        使用关键词匹配方法，避免 embedding 对短文本的不精确判断。
+
         Args:
-            task_features: 任务特征
-            workflow_name: 工作流名称（如果有工作流上下文）
-        
+            task_description: 任务描述
+            agent_info: Agent ID 或 description
+            threshold: 关键词重叠阈值（默认 0.3）
+
         Returns:
-            匹配的专家 Agent 或 None
+            是否相关
+        """
+        # 提取任务关键词（中文分词 + 英文单词）
+        import re
+        task_words = set(re.findall(r'[\u4e00-\u9fa5]+|[a-zA-Z]+', task_description.lower()))
+        # 过滤停用词
+        stopwords = {'的', '是', '在', '和', '与', '或', '有', '无', '不', '为', '了', '对', '将', '被', '把', '等', '时', '中', '上', '下', '内', '外', '前', '后', '这', '那', '该', '此', '其', '如', '若', '则', '但', '而', '且', '或', '也', '都', '就', '才', '只', '仅', '最', '很', '更', '还', '又', '再', '已', '正', '要', '会', '能', '可', '应', '需', '须', 'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'must', 'can', 'to', 'of', 'in', 'for', 'on', 'with', 'at', 'by', 'from', 'as', 'into', 'through', 'during', 'before', 'after', 'above', 'below', 'between', 'under', 'again', 'further', 'then', 'once', 'and', 'but', 'or', 'nor', 'so', 'yet', 'both', 'each', 'few', 'more', 'most', 'other', 'some', 'such', 'no', 'not', 'only', 'own', 'same', 'than', 'too', 'very', 's', 't', 'just', 'don', 'now', 'agent', '执行', '检测', '脚本', '步骤', '条件', '满足'}
+        task_keywords = task_words - stopwords
+        task_keywords = {w for w in task_keywords if len(w) > 1}  # 过滤单字符
+
+        # 提取 Agent 信息关键词
+        agent_words = set(re.findall(r'[\u4e00-\u9fa5]+|[a-zA-Z]+', agent_info.lower()))
+        agent_keywords = agent_words - stopwords
+        agent_keywords = {w for w in agent_keywords if len(w) > 1}
+
+        # 计算关键词重叠率
+        if not task_keywords:
+            return True  # 任务无关键词，默认通过
+
+        overlap = task_keywords & agent_keywords
+        overlap_ratio = len(overlap) / len(task_keywords) if task_keywords else 0
+
+        if overlap_ratio < threshold:
+            logger.warning(
+                f"Agent 与任务不相关: {agent_info[:50]}... "
+                f"(关键词重叠率: {overlap_ratio:.2f} < {threshold}, "
+                f"任务关键词: {task_keywords}, Agent关键词: {agent_keywords}, 重叠: {overlap})"
+            )
+            return False
+
+        logger.debug(
+            f"Agent 与任务相关: {agent_info[:50]}... "
+            f"(关键词重叠率: {overlap_ratio:.2f}, 重叠: {overlap})"
+        )
+        return True
+
+    def _find_specialist(self, task_features: TaskFeatures, workflow_name: str = None) -> Optional[Dict]:
+        """查找专家 Agent（增强版：工作流隔离 + 相关性校验）
+
+        修复要点：
+        1. 三级候选池（同工作流 > 通用 > 跨工作流）
+        2. 跨工作流专家需要相关性验证
+        3. 相关性检查失败时尝试其他候选者
         """
         if not task_features.detected_domains:
             return None
-        
+
         # 按领域查找专家
         for domain in task_features.detected_domains:
             agents = registry.query({
@@ -183,35 +228,102 @@ class SmartMatcher:
                 "specialization_domain": domain,
                 "status": "active"
             })
-            
-            if agents:
-                # 工作流上下文隔离：优先匹配同工作流专家，其次匹配通用专家
-                candidate = None
-                for agent in agents:
-                    source_workflow = agent.get("source_workflow")
-                    
-                    # 同工作流专家优先
-                    if workflow_name and source_workflow == workflow_name:
-                        candidate = agent
-                        break
-                    
-                    # 通用专家（无工作流来源）作为备选
-                    if source_workflow is None or source_workflow == "":
-                        if candidate is None:
-                            candidate = agent
-                
-                if candidate is None:
-                    # 无工作流上下文时，取第一个
-                    candidate = agents[0]
-                
-                # 新建专家 success_rate=0，允许复用
-                # 有任务历史的专家要求 success_rate >= 0.5
-                total_tasks = candidate.get("total_tasks", 0)
-                success_rate = candidate.get("success_rate", 0)
-                
-                if total_tasks == 0 or success_rate >= 0.5:
+
+            if not agents:
+                continue
+
+            # ========================================
+            # 修复1: 三级候选池（严格工作流隔离）
+            # ========================================
+            same_workflow_candidates = []
+            generic_candidates = []
+            cross_workflow_candidates = []
+
+            for agent in agents:
+                source_workflow = agent.get("source_workflow")
+
+                if workflow_name and source_workflow == workflow_name:
+                    # 同工作流专家（最高优先级）
+                    same_workflow_candidates.append(agent)
+                elif source_workflow is None or source_workflow == "":
+                    # 通用专家（中等优先级）
+                    generic_candidates.append(agent)
+                else:
+                    # 跨工作流专家（最低优先级）
+                    cross_workflow_candidates.append(agent)
+
+            # ========================================
+            # 修复2: 按优先级选择，所有候选者都需要相关性验证
+            # ========================================
+            def select_best(candidates: List[Dict], min_success_rate: float = 0.5) -> Optional[Dict]:
+                """选择最佳候选者
+
+                修复: 所有候选者都需要相关性检查，避免错误匹配
+                """
+                for candidate in candidates:
+                    total_tasks = candidate.get("total_tasks", 0)
+                    success_rate = candidate.get("success_rate", 0)
+
+                    # 新建专家 success_rate=0，允许复用
+                    if total_tasks == 0:
+                        return candidate
+
+                    # 有任务历史的需要满足阈值
+                    if success_rate < min_success_rate:
+                        continue
+
+                    # 相关性检查（所有候选者都需要）
+                    candidate_id = candidate.get("id", "") or candidate.get("agent_id", "")
+                    candidate_desc = candidate.get("description", "")
+
+                    # 使用 ID 进行相关性检查
+                    is_relevant = self._check_agent_relevance(
+                        task_features.description,
+                        candidate_id,
+                        threshold=0.3
+                    )
+
+                    # 如果 ID 不相关，尝试使用描述检查
+                    if not is_relevant and candidate_desc:
+                        is_relevant = self._check_agent_relevance(
+                            task_features.description,
+                            candidate_desc,
+                            threshold=0.3
+                        )
+
+                    if not is_relevant:
+                        logger.warning(
+                            f"[Matcher] 专家相关性不足: {candidate_id[:30]}..."
+                        )
+                        continue
+
                     return candidate
-        
+                return None
+
+            # 1. 优先选择同工作流专家
+            candidate = select_best(same_workflow_candidates, min_success_rate=0.5)
+            if candidate:
+                logger.info(f"[Matcher] 选择同工作流专家: {candidate.get('id', '')[:50]}...")
+                return candidate
+
+            # 2. 其次选择通用专家
+            candidate = select_best(generic_candidates, min_success_rate=0.5)
+            if candidate:
+                logger.info(f"[Matcher] 选择通用专家: {candidate.get('id', '')[:50]}...")
+                return candidate
+
+            # 3. 最后选择跨工作流专家（需要更高成功率）
+            candidate = select_best(
+                cross_workflow_candidates,
+                min_success_rate=0.8  # 更高阈值
+            )
+            if candidate:
+                logger.warning(
+                    f"[Matcher] 使用跨工作流专家: {candidate.get('id', '')[:50]}... "
+                    f"(source_workflow={candidate.get('source_workflow')})"
+                )
+                return candidate
+
         return None
     
     def _try_borrow_for_specialist(self, task_description: str,
