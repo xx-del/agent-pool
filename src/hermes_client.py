@@ -339,27 +339,21 @@ agent-pool 会帮你并行执行子任务，然后完成最终目标。
     
     def _infer_toolsets(self, capabilities: List[str]) -> List[str]:
         """
-        根据能力推断所需工具集
-        
+        [已弃用] 根据能力推断所需工具集
+
+        ⚠️ 此方法已弃用，不再使用。
+        原因：工具限制在生产环境中导致大量失败
+        解决：所有子agent使用全部可用工具（toolsets=None）
+
         Args:
             capabilities: 能力列表
-        
+
         Returns:
-            List[str]: 工具集列表
+            List[str]: 工具集列表（始终返回空列表，表示不限制）
         """
-        # 能力到工具集映射（从 config 导入）
-        from config import CAPABILITY_TO_TOOLSETS
-        
-        toolsets = set()
-        for cap in capabilities:
-            if cap in CAPABILITY_TO_TOOLSETS:
-                toolsets.update(CAPABILITY_TO_TOOLSETS[cap])
-        
-        # 默认工具集
-        if not toolsets:
-            toolsets = {"terminal", "file"}
-        
-        return list(toolsets)
+        # 已弃用：不再限制工具集
+        # 保留方法以保持向后兼容，但始终返回空列表
+        return []  # 空列表表示不限制工具
     
     # ============================================================
     # execute 模式支持
