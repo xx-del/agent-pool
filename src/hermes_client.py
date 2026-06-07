@@ -48,10 +48,19 @@ class HermesClient:
         """
         # 构建任务描述
         task_description = self._build_task_description(agent_config, task)
-        
-        # 推断所需工具集
-        toolsets = self._infer_toolsets(agent_config.get("capabilities", []))
-        
+
+        # 永久禁用工具限制 - 生产环境中工具限制导致大量失败
+        # 工具限制的问题：
+        # 1. CAPABILITY_TO_TOOLSETS 缺少关键工具（如 delegation）
+        # 2. 子agent无法调用delegate_task，导致工作流失败
+        # 3. 维护工具映射复杂度高，容易出错
+        #
+        # 解决方案：不限制工具集，让子agent使用所有可用工具
+        # 子agent已通过goal和context约束行为，无需额外的工具限制
+        #
+        # 注意：_infer_toolsets() 方法和 CAPABILITY_TO_TOOLSETS 映射已弃用但保留向后兼容
+        toolsets = None  # None = 所有可用工具
+
         # 构建上下文
         context = self._build_context(agent_config, task)
         
@@ -128,9 +137,19 @@ class HermesClient:
                 task_description = self._build_task_description(
                     t["agent_config"], t["task"]
                 )
-                toolsets = self._infer_toolsets(
-                    t["agent_config"].get("capabilities", [])
-                )
+
+                # 永久禁用工具限制 - 生产环境中工具限制导致大量失败
+                # 工具限制的问题：
+                # 1. CAPABILITY_TO_TOOLSETS 缺少关键工具（如 delegation）
+                # 2. 子agent无法调用delegate_task，导致工作流失败
+                # 3. 维护工具映射复杂度高，容易出错
+                #
+                # 解决方案：不限制工具集，让子agent使用所有可用工具
+                # 子agent已通过goal和context约束行为，无需额外的工具限制
+                #
+                # 注意：_infer_toolsets() 方法和 CAPABILITY_TO_TOOLSETS 映射已弃用但保留向后兼容
+                toolsets = None  # None = 所有可用工具
+
                 context = self._build_context(t["agent_config"], t["task"])
                 
                 task_params.append({
@@ -164,9 +183,19 @@ class HermesClient:
                     task_description = self._build_task_description(
                         t["agent_config"], t["task"]
                     )
-                    toolsets = self._infer_toolsets(
-                        t["agent_config"].get("capabilities", [])
-                    )
+
+                    # 永久禁用工具限制 - 生产环境中工具限制导致大量失败
+                    # 工具限制的问题：
+                    # 1. CAPABILITY_TO_TOOLSETS 缺少关键工具（如 delegation）
+                    # 2. 子agent无法调用delegate_task，导致工作流失败
+                    # 3. 维护工具映射复杂度高，容易出错
+                    #
+                    # 解决方案：不限制工具集，让子agent使用所有可用工具
+                    # 子agent已通过goal和context约束行为，无需额外的工具限制
+                    #
+                    # 注意：_infer_toolsets() 方法和 CAPABILITY_TO_TOOLSETS 映射已弃用但保留向后兼容
+                    toolsets = None  # None = 所有可用工具
+
                     context = self._build_context(t["agent_config"], t["task"])
                     
                     task_params.append({
