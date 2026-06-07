@@ -128,6 +128,17 @@ CAPABILITIES = {
 # ============================================================
 # 能力到工具集映射
 # ============================================================
+# ⚠️ 已弃用：CAPABILITY_TO_TOOLSETS 映射
+#
+# 此映射已不再使用。原因：
+# 1. 工具限制在生产环境中导致大量失败
+# 2. 子agent因缺少必要工具（如 delegation）而无法完成任务
+# 3. 维护复杂度高，容易出错
+#
+# 解决方案：所有子agent使用全部可用工具（toolsets=None）
+# 子agent已通过 goal 和 context 约束行为，无需额外工具限制
+#
+# 保留此映射以保持向后兼容，但不应再使用
 CAPABILITY_TO_TOOLSETS = {
     "web_research": ["web", "browser"],
     "data_analysis": ["terminal", "file"],
@@ -142,6 +153,7 @@ CAPABILITY_TO_TOOLSETS = {
     "monitoring": ["terminal"],
     "communication": ["web"]
 }
+# 注意：此映射已弃用，_infer_toolsets() 不再使用它
 
 
 # ============================================================
