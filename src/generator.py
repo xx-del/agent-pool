@@ -6,6 +6,7 @@ Agent Pool - Generator 模块
 """
 
 import json
+import random
 from datetime import datetime
 from typing import Dict, List, Any, Optional
 
@@ -46,10 +47,17 @@ class Generator:
             Dict: Agent 配置
         """
         # 生成 Agent ID
-        timestamp = datetime.now().strftime("%Y-%m-%d-%H%M%S-%f")[:26]  # 精确到微秒
-        safe_name = task_description[:30].replace(" ", "-").lower()
-        safe_name = "".join(c if c.isalnum() or c == "-" else "" for c in safe_name)
-        agent_id = f"{safe_name}-generated-{timestamp}"
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        random_suffix = random.randint(100000, 999999)
+
+        # 专家 Agent 使用领域名称作为 ID 前缀
+        if is_specialist == 1 and specialization_domain:
+            agent_id = f"specialist-{specialization_domain}-{timestamp}-{random_suffix}"
+        else:
+            # 普通 Agent 保持原逻辑
+            safe_name = task_description[:30].replace(" ", "-").lower()
+            safe_name = "".join(c if c.isalnum() or c == "-" else "" for c in safe_name)
+            agent_id = f"{safe_name}-generated-{timestamp}"
         
         # 推断能力
         if not required_capabilities:
