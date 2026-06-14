@@ -11,6 +11,7 @@ Agent Pool - Matcher 模块 (语义增强版)
 """
 
 import json
+import uuid
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 
@@ -629,9 +630,10 @@ class SmartMatcher:
                                    required_capabilities: List[str]) -> Dict:
         """创建专家 Agent 配置"""
         timestamp = datetime.now().strftime("%Y-%m-%d-%H%M%S-%f")[:26]  # 精确到微秒
+        random_suffix = uuid.uuid4().hex[:8]  # 添加 8 位随机字符确保唯一性
         domain = task_features.domains[0] if task_features.domains else "general"
         
-        new_id = f"{domain}-specialist-{timestamp}"
+        new_id = f"{domain}-specialist-{timestamp}-{random_suffix}"
         
         # 合并能力
         source_caps = set(source_agent.get("capabilities", []))
@@ -660,9 +662,10 @@ class SmartMatcher:
                                           required_capabilities: List[str]) -> Dict:
         """生成基础专家配置（无借用源）"""
         timestamp = datetime.now().strftime("%Y-%m-%d-%H%M%S-%f")[:26]  # 精确到微秒
+        random_suffix = uuid.uuid4().hex[:8]  # 添加 8 位随机字符确保唯一性
         domain = task_features.domains[0] if task_features.domains else "general"
         
-        new_id = f"{domain}-specialist-{timestamp}"
+        new_id = f"{domain}-specialist-{timestamp}-{random_suffix}"
         
         return {
             "id": new_id,
