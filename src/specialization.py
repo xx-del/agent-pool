@@ -335,7 +335,7 @@ if __name__ == "__main__":
         if tc.get('has_workflow'):
             features.has_workflow_context = True
         
-        print(f"特征: 复杂度={features.complexity}, 领域={features.detected_domains}")
+        print(f"特征: 复杂度={features.complexity}, 领域={features.domains}")  # 使用安全属性
         print(f"置信度: {features.confidence:.2f}")
         
         # 判断是否创建专家
