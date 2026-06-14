@@ -220,11 +220,11 @@ class SmartMatcher:
         """
         from config import DOMAIN_KEYWORDS
         
-        if not task_features.detected_domains:
+        if not task_features.domains:  # 使用安全属性
             return None
-
+        
         # 按领域查找专家
-        for domain in task_features.detected_domains:
+        for domain in task_features.domains:  # 使用安全属性
             agents = registry.query({
                 "is_specialist": 1,
                 "specialization_domain": domain,
