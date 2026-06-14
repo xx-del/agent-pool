@@ -58,7 +58,7 @@ class MatchResult:
         if self.task_features:
             result["task_features"] = {
                 "complexity": self.task_features.complexity,
-                "domains": self.task_features.detected_domains,
+                "domains": self.task_features.domains,  # 使用安全属性
                 "confidence": self.task_features.confidence
             }
         return result
@@ -105,7 +105,7 @@ class SmartMatcher:
             task_features.workflow_name = workflow_context.get("workflow_name")
 
         logger.info(f"  复杂度: {task_features.complexity}")
-        logger.info(f"  领域: {task_features.detected_domains}")
+        logger.info(f"  领域: {task_features.domains}")  # 使用安全属性
         logger.info(f"  置信度: {task_features.confidence:.2f}")
         
         # ========================================
