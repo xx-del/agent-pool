@@ -152,7 +152,7 @@ class Orchestrator:
         elif match_result.strategy == "create_specialist":
             # 创建专家 Agent：使用 generator 并标记 is_specialist=1
             task_features = match_result.task_features
-            specialization_domain = task_features.detected_domains[0] if task_features and task_features.detected_domains else None
+            specialization_domain = task_features.domains[0] if task_features and task_features.domains else None
             
             agent_id = generator.generate_and_save(
                 task_description,
@@ -359,7 +359,7 @@ class Orchestrator:
                 )
             elif match_result.strategy == "create_specialist":
                 task_features = match_result.task_features
-                specialization_domain = task_features.detected_domains[0] if task_features and task_features.detected_domains else None
+                specialization_domain = task_features.domains[0] if task_features and task_features.domains else None
                 agent_id = generator.generate_and_save(
                     task["description"],
                     task.get("capabilities"),
