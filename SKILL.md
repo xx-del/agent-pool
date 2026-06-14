@@ -207,38 +207,47 @@ delegate_task(tasks=result['params']['tasks'])
 
 ### 概述
 
-任务完成后，Hermes AI 需调用接口记录状态，以便：
-1. 更新 Agent 成功率
-2. 触发自动优化机制
-3. 提供性能监控数据
+任务完成后，**子agent内部自动记录状态**，无需主AI干预。
 
-### 调用方式
+**设计原则**：
+- 子agent负责执行 + 判断 + 记录（连贯性好）
+- 主AI只负责调度（token节省）
+- 自动更新Agent成功率（数据驱动）
 
-**方式 1: 通过 CLI**
-```bash
-python ~/.hermes/skills/openclaw-imports/agent-pool/bin/agent-pool \\
-  complete-task \\
-  --task-id <task_id> \\
-  --status <success|failed> \\
-  --duration <seconds> \\
-  --error <error_message>
-```
+### 子agent调用方式
 
-**方式 2: 通过 Python 模块**
+**前提条件**：子agent从 `context` 中自动获取 `task_id` 和 `agent_id`。
+
+**Python 模块调用**：
 ```python
+# 在子agent执行完成后
+import json
 from task_completion import TaskCompletionManager
+
+# 从 context 获取任务元数据
+context = json.loads(context)  # context 是 delegate_task 的参数
+task_id = context["task_id"]
+
+# 判断任务是否成功（AI判断职责）
+success = all([
+    os.path.exists(output_file),
+    validate_output(output_file),
+    result.get("exit_code") == 0
+])
+
+# 记录状态
 manager = TaskCompletionManager()
 manager.record_completion(
     task_id=task_id,
-    status="success",  # 或 "failed"
-    duration=1.5,
-    error=None
+    status="success" if success else "failed",
+    duration=execution_time,
+    error=None if success else error_message
 )
 ```
 
 ### AI 判断职责
 
-Hermes AI 负责判断任务是否成功，判断标准：
+子agent负责判断任务是否成功，判断标准：
 
 **成功标准**：
 - ✅ 所有预期输出文件存在
@@ -250,28 +259,18 @@ Hermes AI 负责判断任务是否成功，判断标准：
 - ❌ 输出内容不符合要求
 - ❌ 执行过程中出错
 
-### 示例
+### 自动化优势
 
-```python
-# 在工作流执行后
-result = delegate_task(...)
+| 方案 | 连贯性 | Token消耗 | 数据质量 |
+|------|--------|-----------|---------|
+| 主AI调用（旧方案） | ❌ 差 | ❌ 高 | ❌ 依赖主AI |
+| 子agent调用（新方案） | ✅ 好 | ✅ 低 | ✅ 自动化 |
 
-# AI 判断任务是否成功
-success = all([
-    os.path.exists(output_file),
-    validate_output(output_file),
-    result.get("exit_code") == 0
-])
+### 注意事项
 
-# 记录状态
-terminal(f"""
-python ~/.hermes/skills/openclaw-imports/agent-pool/bin/agent-pool \\
-  complete-task \\
-  --task-id {task_id} \\
-  --status {"success" if success else "failed"} \\
-  --duration {duration}
-""")
-```
+1. **子agent必须在返回前调用 `record_completion`**
+2. **判断成功/失败需要AI理解业务逻辑**
+3. **记录的 `duration` 和 `error` 用于后续优化**
 
 ---
 

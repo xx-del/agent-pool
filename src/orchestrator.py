@@ -191,6 +191,8 @@ class Orchestrator:
         
         # 5. 构建任务对象（使用复杂度分析结果）
         task = {
+            "task_id": task_id,  # ← 新增：任务ID（供子agent记录状态）
+            "agent_id": agent_id,  # ← 新增：Agent ID（供子agent记录状态）
             "description": task_description,
             "timeout": timeout or self.default_timeout,
             "max_iterations": max_iterations,
