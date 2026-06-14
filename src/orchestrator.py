@@ -77,7 +77,10 @@ class Orchestrator:
                 context: Dict = None,
                 max_iterations: int = 50,
                 _handoff_depth: int = 0,
-                source_workflow: str = None) -> Dict[str, Any]:
+                source_workflow: str = None,
+                constraints: List[str] = None,
+                enable_handoff: bool = False,
+                output_requirements: str = None) -> Dict[str, Any]:
         """
         执行任务（主入口）
         
@@ -90,6 +93,9 @@ class Orchestrator:
             max_iterations: 最大迭代次数
             _handoff_depth: 内部使用，接力深度
             source_workflow: 来源工作流名称（用于专家匹配隔离）
+            constraints: 强制约束列表（2026-06-14 新增）
+            enable_handoff: 是否启用Handoff机制（2026-06-14 新增，默认False）
+            output_requirements: 输出要求（2026-06-14 新增）
         
         Returns:
             Dict: 执行计划或执行结果
@@ -174,15 +180,28 @@ class Orchestrator:
         # 3. 记录任务开始
         self._record_task_start(task_id, agent_id, task_description, match_result.strategy)
         
-        # 4. 构建任务对象
+        # 4. 分析任务复杂度（2026-06-14 Phase 2新增）
+        from task_analyzer import task_analyzer
+        complexity = task_analyzer.analyze(task_description, context)
+        
+        print(f"[Orchestrator] 任务复杂度: {complexity.level}")
+        print(f"[Orchestrator] 注入等级: Layer {complexity.recommended_injection_level}")
+        if complexity.reasons:
+            print(f"[Orchestrator] 原因: {', '.join(complexity.reasons)}")
+        
+        # 5. 构建任务对象（使用复杂度分析结果）
         task = {
             "description": task_description,
             "timeout": timeout or self.default_timeout,
             "max_iterations": max_iterations,
-            "context": context
+            "context": context,
+            "constraints": constraints,  # 强制约束
+            "enable_handoff": enable_handoff or complexity.needs_parallel,  # Handoff开关（自动或手动）
+            "output_requirements": output_requirements,  # 输出要求
+            "injection_level": complexity.recommended_injection_level  # 注入等级
         }
         
-        # 5. 生成执行计划或直接执行
+        # 6. 生成执行计划或直接执行
         execution_result = self.hermes.spawn_subagent(
             agent_id=agent_id,
             task=task,

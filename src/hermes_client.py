@@ -6,8 +6,39 @@ Agent Pool - Hermes Client 模块
 """
 
 import json
+import os
 from typing import Dict, List, Any, Optional
 from datetime import datetime
+
+
+def load_hermes_config() -> Dict:
+    """读取 Hermes 配置文件"""
+    config_path = os.path.expanduser("~/.hermes/config.yaml")
+    
+    if not os.path.exists(config_path):
+        return {}
+    
+    try:
+        import yaml
+        with open(config_path, 'r') as f:
+            config = yaml.safe_load(f)
+            return config or {}
+    except Exception as e:
+        # 配置读取失败不影响运行，使用硬编码默认值
+        return {}
+
+
+def get_default_toolsets() -> List[str]:
+    """获取默认工具集（从配置或硬编码）"""
+    config = load_hermes_config()
+    delegation = config.get('delegation', {})
+    
+    # 从配置读取
+    if 'default_toolsets' in delegation:
+        return delegation['default_toolsets']
+    
+    # 硬编码默认值（兜底）
+    return ["terminal", "file", "web", "delegation", "skills"]
 
 
 class HermesClient:
@@ -55,11 +86,15 @@ class HermesClient:
         # 2. 子agent无法调用delegate_task，导致工作流失败
         # 3. 维护工具映射复杂度高，容易出错
         #
-        # 解决方案：不限制工具集，让子agent使用所有可用工具
-        # 子agent已通过goal和context约束行为，无需额外的工具限制
+        # 【修复 2026-06-13】
+        # 原问题：toolsets = None 导致 delegate_task 使用 DEFAULT_TOOLSETS
+        #         DEFAULT_TOOLSETS = ["terminal", "file", "web"]，缺少 delegation
+        # 解决方案：返回明确的工具集列表（从 config.yaml 读取）
+        #         - 配置路径：~/.hermes/config.yaml → delegation.default_toolsets
+        #         - 兜底默认：["terminal", "file", "web", "delegation", "skills"]
         #
         # 注意：_infer_toolsets() 方法和 CAPABILITY_TO_TOOLSETS 映射已弃用但保留向后兼容
-        toolsets = None  # None = 所有可用工具
+        toolsets = get_default_toolsets()  # 从配置读取，不再是 None
 
         # 构建上下文
         context = self._build_context(agent_config, task)
@@ -73,7 +108,8 @@ class HermesClient:
                     "goal": task_description,
                     "context": context,
                     "toolsets": toolsets,
-                    "max_iterations": task.get("max_iterations", 50)
+                    "max_iterations": task.get("max_iterations", 50),
+                    "injection_level": task.get("injection_level", 0)  # 注入等级
                 },
                 "agent_info": {
                     "id": agent_id,
@@ -98,7 +134,8 @@ class HermesClient:
                         "goal": task_description,
                         "context": context,
                         "toolsets": toolsets,
-                        "max_iterations": task.get("max_iterations", 50)
+                        "max_iterations": task.get("max_iterations", 50),
+                        "injection_level": task.get("injection_level", 0)  # 注入等级
                     },
                     "agent_info": {
                         "id": agent_id,
@@ -144,11 +181,12 @@ class HermesClient:
                 # 2. 子agent无法调用delegate_task，导致工作流失败
                 # 3. 维护工具映射复杂度高，容易出错
                 #
-                # 解决方案：不限制工具集，让子agent使用所有可用工具
-                # 子agent已通过goal和context约束行为，无需额外的工具限制
+                # 【修复 2026-06-13】
+                # 原问题：toolsets = None 导致 delegate_task 使用 DEFAULT_TOOLSETS
+                # 解决方案：返回明确的工具集列表（从 config.yaml 读取）
                 #
                 # 注意：_infer_toolsets() 方法和 CAPABILITY_TO_TOOLSETS 映射已弃用但保留向后兼容
-                toolsets = None  # None = 所有可用工具
+                toolsets = get_default_toolsets()  # 从配置读取，不再是 None
 
                 context = self._build_context(t["agent_config"], t["task"])
                 
@@ -190,11 +228,12 @@ class HermesClient:
                     # 2. 子agent无法调用delegate_task，导致工作流失败
                     # 3. 维护工具映射复杂度高，容易出错
                     #
-                    # 解决方案：不限制工具集，让子agent使用所有可用工具
-                    # 子agent已通过goal和context约束行为，无需额外的工具限制
+                    # 【修复 2026-06-13】
+                    # 原问题：toolsets = None 导致 delegate_task 使用 DEFAULT_TOOLSETS
+                    # 解决方案：返回明确的工具集列表（从 config.yaml 读取）
                     #
                     # 注意：_infer_toolsets() 方法和 CAPABILITY_TO_TOOLSETS 映射已弃用但保留向后兼容
-                    toolsets = None  # None = 所有可用工具
+                    toolsets = get_default_toolsets()  # 从配置读取，不再是 None
 
                     context = self._build_context(t["agent_config"], t["task"])
                     
@@ -234,108 +273,101 @@ class HermesClient:
     # ============================================================
     
     def _build_task_description(self, agent_config: Dict, task: Dict) -> str:
-        """构建任务描述（包含 personality/style/values）"""
+        """
+        分层构建任务描述（智能注入）
+        
+        注入等级：
+        - Layer 0: 核心层（简单任务）- 约束 + 任务 + 角色
+        - Layer 1: 增强层（中等任务）- + 输出要求 + 上下文
+        - Layer 2: 专家层（复杂任务）- + Personality/Style/Values（已补全字段）
+        - Layer 3: 协作层（并行任务）- + Handoff说明
+        
+        2026-06-14 优化：
+        - Phase 1: 约束前置，注入精简（已完成）
+        - Phase 2: 分层注入，按需增强（当前）
+        """
         parts = []
         
-        # 基本信息
-        parts.append(f"## 任务")
+        # 获取注入等级（默认Layer 0）
+        level = task.get("injection_level", 0)
+        
+        # === Layer 0: 核心层（所有任务必须）===
+        
+        # 1. 强制约束（最优先）
+        if task.get("constraints"):
+            parts.append("⚠️ 强制约束：")
+            if isinstance(task["constraints"], list):
+                for constraint in task["constraints"]:
+                    parts.append(f"- {constraint}")
+            else:
+                parts.append(f"- {task['constraints']}")
+            parts.append("")  # 空行分隔
+        
+        # 2. 任务描述（核心）
+        parts.append("## 任务")
         parts.append(task.get("description", ""))
         
-        # Agent 角色和性格
+        # 3. Agent角色（简化）
         if agent_config.get("role"):
-            parts.append(f"\n## 你的角色")
-            role_desc = f"你是一个 {agent_config['role']}，专门负责: {agent_config.get('description', '')}"
+            parts.append(f"\n角色: {agent_config['role']}")
+        
+        # === Layer 1: 增强层 ===
+        if level >= 1:
+            # 4. 输出要求
+            if task.get("output_requirements"):
+                parts.append("\n## 输出要求")
+                parts.append(task["output_requirements"])
             
-            # 添加性格特征
-            personality = agent_config.get("personality_desc") or agent_config.get("personality")
-            if personality:
-                personality_traits = {
-                    "detailed": "你倾向于深入分析，提供详尽的信息和完整的推导过程。",
-                    "concise": "你倾向于简洁高效，直击要害，避免冗余。",
-                    "rigorous": "你倾向于严谨求实，注重逻辑严密性和准确性。",
-                    "creative": "你倾向于创新探索，灵活应变，尝试新方法。",
-                    "balanced": "你倾向于平衡稳健，根据情况灵活调整。"
-                }
-                if personality in personality_traits:
-                    role_desc += f"\n{personality_traits[personality]}"
+            # 5. 上下文
+            if task.get("context"):
+                parts.append("\n## 上下文")
+                if isinstance(task["context"], dict):
+                    parts.append(json.dumps(task["context"], ensure_ascii=False))
                 else:
-                    role_desc += f"\n{personality}"
+                    parts.append(str(task["context"]))
+        
+        # === Layer 2: 专家层 ===
+        if level >= 2:
+            # 6. Personality（仅注入已补全的字段）
+            if agent_config.get("personality"):
+                parts.append(f"\n## 性格特征\n{agent_config['personality']}")
             
-            parts.append(role_desc)
+            # 7. Style
+            if agent_config.get("style"):
+                parts.append(f"\n## 输出风格\n{agent_config['style']}")
+            
+            # 8. Values
+            if agent_config.get("values"):
+                parts.append(f"\n## 决策优先级\n{agent_config['values']}")
         
-        # 输出风格
-        style = agent_config.get("style_desc") or agent_config.get("style")
-        if style:
-            style_guidance = {
-                "detailed": "\n## 输出风格\n请提供详细的输出，包含完整的推导过程和解释。",
-                "concise": "\n## 输出风格\n请提供简洁的输出，直接给出结论和关键信息。"
-            }
-            if style in style_guidance:
-                parts.append(style_guidance[style])
-            else:
-                parts.append(f"\n## 输出风格\n{style}")
-        
-        # 价值观优先级
-        values = agent_config.get("values_desc") or agent_config.get("values")
-        if values:
-            values_guidance = "\n## 决策优先级\n"
-            if isinstance(values, list) and len(values) > 0:
-                values_guidance += f"在冲突场景下，按以下优先级决策: {', '.join(values)}"
-            elif isinstance(values, str):
-                values_guidance += f"在冲突场景下，优先考虑: {values}"
-            parts.append(values_guidance)
-        
-        # 技能提示
-        if agent_config.get("skills"):
-            parts.append(f"\n## 可用技能")
-            parts.append(f"你可以使用以下技能: {', '.join(agent_config['skills'])}")
-        
-        # Handoff 能力说明
-        parts.append(f"\n## 接力能力")
-        parts.append("""如果你发现任务需要并行处理多个子任务，你可以请求接力：
-
-返回以下 JSON 格式：
-```json
-{
-    "status": "handoff",
-    "summary": "需要并行处理的说明",
-    "completed": ["已完成的步骤"],
-    "pending_tasks": [
-        {"description": "子任务1", "capabilities": ["能力列表"]},
-        {"description": "子任务2", "capabilities": ["能力列表"]}
-    ],
-    "final_goal": "所有子任务完成后需要做的最终目标"
-}
-```
-
-或在输出中添加标记：
-HANDOFF: {"summary": "...", "pending_tasks": [...], "final_goal": "..."}
-
-agent-pool 会帮你并行执行子任务，然后完成最终目标。
-""")
-        
-        # 上下文
-        if task.get("context"):
-            parts.append(f"\n## 上下文")
-            if isinstance(task["context"], dict):
-                parts.append(json.dumps(task["context"], ensure_ascii=False, indent=2))
-            else:
-                parts.append(str(task["context"]))
+        # === Layer 3: 协作层 ===
+        if level >= 3 and task.get("enable_handoff"):
+            # 9. Handoff能力（简洁版）
+            parts.append("\n## ⚠️ 并行处理要求")
+            parts.append("此任务需要并行执行，步骤：")
+            parts.append("1. 分解为独立子任务")
+            parts.append("2. 调用 agent-pool 获取并行计划")
+            parts.append("3. 使用 delegate_task(tasks=[...]) 并行执行")
         
         return "\n".join(parts)
     
-    def _build_context(self, agent_config: Dict, task: Dict) -> str:
-        """构建传递给 subagent 的上下文"""
-        context_parts = []
+    def _build_context(self, agent_config: Dict, task: Dict) -> Optional[str]:
+        """
+        构建精简上下文（仅保留任务特定信息）
         
-        context_parts.append(f"Agent ID: {agent_config.get('id', 'unknown')}")
-        context_parts.append(f"角色: {agent_config.get('role', 'assistant')}")
-        context_parts.append(f"能力: {', '.join(agent_config.get('capabilities', []))}")
+        优化原则：
+        1. 移除Agent ID（子agent不需要）
+        2. 移除角色/能力（已在Goal中）
+        3. 仅保留任务特定上下文
         
+        2026-06-14 优化：Context从固定2,000字符减少至按需注入
+        """
         if task.get("context"):
-            context_parts.append(f"\n任务上下文:\n{json.dumps(task['context'], ensure_ascii=False)}")
-        
-        return "\n".join(context_parts)
+            if isinstance(task["context"], dict):
+                return json.dumps(task["context"], ensure_ascii=False)
+            else:
+                return str(task["context"])
+        return None  # 返回None而非空字符串，让delegate_task不传递context参数
     
     def _infer_toolsets(self, capabilities: List[str]) -> List[str]:
         """

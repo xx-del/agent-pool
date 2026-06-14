@@ -97,7 +97,7 @@ class SmartMatcher:
         # 阶段 1: 任务特征分析
         # ========================================
         logger.info("阶段1: 分析任务特征...")
-        task_features = task_analyzer.analyze(task_description, required_capabilities)
+        task_features = task_analyzer.analyze_features(task_description, None)
 
         # 如果有工作流上下文，标记
         if workflow_context:
@@ -218,6 +218,8 @@ class SmartMatcher:
         2. 跨工作流专家需要相关性验证
         3. 相关性检查失败时尝试其他候选者
         """
+        from config import DOMAIN_KEYWORDS
+        
         if not task_features.detected_domains:
             return None
 
@@ -253,51 +255,63 @@ class SmartMatcher:
                     cross_workflow_candidates.append(agent)
 
             # ========================================
-            # 修复2: 按优先级选择，所有候选者都需要相关性验证
+            # 修复2: 按优先级选择，增强版：领域关键词优先
             # ========================================
             def select_best(candidates: List[Dict], min_success_rate: float = 0.5) -> Optional[Dict]:
-                """选择最佳候选者
-
-                修复: 所有候选者都需要相关性检查，避免错误匹配
+                """选择最佳候选者（增强版：领域关键词优先）
+                
+                匹配优先级：
+                1. 领域关键词匹配（最高优先级）
+                2. description 字段相关性
+                3. ID 相关性（降低阈值到 0.2）
                 """
+                
                 for candidate in candidates:
                     total_tasks = candidate.get("total_tasks", 0)
                     success_rate = candidate.get("success_rate", 0)
-
-                    # 新建专家 success_rate=0，允许复用
+                    
+                    # 新建专家允许复用
                     if total_tasks == 0:
-                        return candidate
-
-                    # 有任务历史的需要满足阈值
+                        # 检查领域关键词匹配
+                        domain_keywords = DOMAIN_KEYWORDS.get(domain, [])
+                        task_desc = task_features.description.lower()
+                        if any(kw in task_desc for kw in domain_keywords):
+                            logger.info(f"[Matcher] 领域关键词匹配（新建专家）: {domain}")
+                            return candidate
+                        continue
+                    
+                    # 有任务历史需要满足阈值
                     if success_rate < min_success_rate:
                         continue
-
-                    # 相关性检查（所有候选者都需要）
-                    candidate_id = candidate.get("id", "") or candidate.get("agent_id", "")
+                    
+                    # 1. 领域关键词匹配（最高优先级）
+                    domain_keywords = DOMAIN_KEYWORDS.get(domain, [])
+                    task_desc = task_features.description.lower()
+                    if any(kw in task_desc for kw in domain_keywords):
+                        logger.info(f"[Matcher] 领域关键词匹配: {domain}")
+                        return candidate
+                    
+                    # 2. description 字段相关性
                     candidate_desc = candidate.get("description", "")
-
-                    # 使用 ID 进行相关性检查
-                    is_relevant = self._check_agent_relevance(
-                        task_features.description,
-                        candidate_id,
-                        threshold=0.3
-                    )
-
-                    # 如果 ID 不相关，尝试使用描述检查
-                    if not is_relevant and candidate_desc:
+                    if candidate_desc:
                         is_relevant = self._check_agent_relevance(
-                            task_features.description,
-                            candidate_desc,
-                            threshold=0.3
+                            task_features.description, candidate_desc, threshold=0.3
                         )
-
-                    if not is_relevant:
-                        logger.warning(
-                            f"[Matcher] 专家相关性不足: {candidate_id[:30]}..."
-                        )
-                        continue
-
-                    return candidate
+                        if is_relevant:
+                            logger.info(f"[Matcher] description 字段匹配通过")
+                            return candidate
+                    
+                    # 3. ID 相关性（降低阈值）
+                    candidate_id = candidate.get("id", "") or candidate.get("agent_id", "")
+                    is_relevant = self._check_agent_relevance(
+                        task_features.description, candidate_id, threshold=0.2
+                    )
+                    if is_relevant:
+                        logger.info(f"[Matcher] ID 关键词匹配通过（阈值降低）")
+                        return candidate
+                    
+                    logger.warning(f"[Matcher] 专家相关性不足: {candidate_id[:30]}...")
+                
                 return None
 
             # 1. 优先选择同工作流专家
