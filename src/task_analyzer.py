@@ -24,6 +24,21 @@ class TaskFeatures:
     pattern_hash: Optional[str] = None
     task_type: str = "general"
     estimated_steps: int = 1
+    required_capabilities: Optional[List[str]] = None  # 新增：匹配器需要
+    domain_keywords: Optional[List[str]] = None  # 新增：专家创建需要
+    
+    @property
+    def domains(self) -> List[str]:
+        """
+        安全访问 detected_domains，永不为 None
+        
+        用途：替代 task_features.detected_domains 的直接访问，
+        避免 NoneType object is not iterable 错误
+        
+        Returns:
+            List[str]: 检测到的领域列表，至少为空列表
+        """
+        return self.detected_domains or []
 
 
 @dataclass
