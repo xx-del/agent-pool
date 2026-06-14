@@ -535,7 +535,7 @@ class SmartMatcher:
     def _infer_role_from_features(self, task_features: TaskFeatures) -> str:
         """从任务特征推断角色"""
         task_type = task_features.task_type
-        domains = task_features.detected_domains
+        domains = task_features.domains  # 使用安全属性，永不为 None
         
         # 任务类型到角色映射
         type_to_role = {
@@ -571,7 +571,7 @@ class SmartMatcher:
     def _infer_personality_from_features(self, task_features: TaskFeatures) -> str:
         """从任务特征推断人格"""
         complexity = task_features.complexity
-        domains = task_features.detected_domains
+        domains = task_features.domains  # 使用安全属性，永不为 None
         
         # 高复杂度 → detailed/rigorous
         if complexity == "high":
@@ -629,7 +629,7 @@ class SmartMatcher:
                                    required_capabilities: List[str]) -> Dict:
         """创建专家 Agent 配置"""
         timestamp = datetime.now().strftime("%Y-%m-%d-%H%M%S-%f")[:26]  # 精确到微秒
-        domain = task_features.detected_domains[0] if task_features.detected_domains else "general"
+        domain = task_features.domains[0] if task_features.domains else "general"
         
         new_id = f"{domain}-specialist-{timestamp}"
         
@@ -660,7 +660,7 @@ class SmartMatcher:
                                           required_capabilities: List[str]) -> Dict:
         """生成基础专家配置（无借用源）"""
         timestamp = datetime.now().strftime("%Y-%m-%d-%H%M%S-%f")[:26]  # 精确到微秒
-        domain = task_features.detected_domains[0] if task_features.detected_domains else "general"
+        domain = task_features.domains[0] if task_features.domains else "general"
         
         new_id = f"{domain}-specialist-{timestamp}"
         
@@ -671,9 +671,9 @@ class SmartMatcher:
             "description": task_description,
             "model": DEFAULT_MODEL,
             "skills": [],
-            "capabilities": list(set(required_capabilities or []) | set(task_features.required_capabilities)),
+            "capabilities": list(set(required_capabilities or []) | set(task_features.required_capabilities or [])),
             "preferences": {},
-            "keywords": task_features.domain_keywords,
+            "keywords": task_features.domain_keywords or [],
             "evolvable": True,
             "is_specialist": 1,
             "specialization_domain": domain,
