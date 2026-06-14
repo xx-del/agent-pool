@@ -636,7 +636,7 @@ class SmartMatcher:
         # 合并能力
         source_caps = set(source_agent.get("capabilities", []))
         required_caps = set(required_capabilities or [])
-        feature_caps = set(task_features.required_capabilities)
+        feature_caps = set(task_features.required_capabilities or [])  # ← 添加 or [] 防止 None
         merged_caps = list(source_caps | required_caps | feature_caps)
         
         return {
