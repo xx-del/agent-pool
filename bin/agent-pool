@@ -290,6 +290,21 @@ def cmd_feedback(args):
     print(json.dumps(feedback_result, indent=2, ensure_ascii=False))
 
 
+def cmd_complete_task(args):
+    """标记任务完成"""
+    from task_completion import TaskCompletionManager
+    
+    manager = TaskCompletionManager()
+    result = manager.record_completion(
+        task_id=args.task_id,
+        status=args.status,
+        duration=args.duration,
+        error=args.error
+    )
+    
+    print(json.dumps(result, indent=2))
+
+
 def _build_feature_instructions(plan: dict, auto_handoff: bool, auto_feedback: bool) -> list:
     """构建特性执行指令"""
     instructions = []
@@ -473,6 +488,13 @@ def main():
     batch_parser.add_argument("--parallel", action="store_true", default=True, help="并行执行(默认True)")
     batch_parser.add_argument("--json", action="store_true", help="输出JSON格式")
     
+    # complete-task
+    complete_parser = subparsers.add_parser("complete-task", help="标记任务完成")
+    complete_parser.add_argument("--task-id", required=True, help="任务ID")
+    complete_parser.add_argument("--status", required=True, choices=["success", "failed"], help="任务状态")
+    complete_parser.add_argument("--duration", type=float, help="执行时长(秒)")
+    complete_parser.add_argument("--error", help="错误信息")
+    
     args = parser.parse_args()
     
     # 确保目录存在
@@ -489,7 +511,8 @@ def main():
         "detect-handoff": cmd_detect_handoff,
         "feedback": cmd_feedback,
         "execute-full": cmd_execute_full,
-        "execute-batch": cmd_execute_batch
+        "execute-batch": cmd_execute_batch,
+        "complete-task": cmd_complete_task
     }
     
     if args.command in commands:
