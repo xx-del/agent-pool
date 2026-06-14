@@ -76,7 +76,7 @@ class SpecializationTrigger:
         
         # 2. 规则1: 工作流任务 → 先检查是否有可复用专家
         if task_features.has_workflow_context:
-            domain = task_features.detected_domains[0] if task_features.detected_domains else "workflow"
+            domain = task_features.domains[0] if task_features.domains else "workflow"
             
             # 新增：检查是否已有该领域的专家
             existing_specialist = self._find_specialist(domain)
@@ -100,8 +100,8 @@ class SpecializationTrigger:
             )
         
         # 3. 规则2: 单一领域 + 高置信度 → 检查历史
-        if len(task_features.detected_domains) == 1 and task_features.confidence >= 0.7:
-            domain = task_features.detected_domains[0]
+        if len(task_features.domains) == 1 and task_features.confidence >= 0.7:
+            domain = task_features.domains[0]
             
             # 检查是否已有该领域的专家
             existing_specialist = self._find_specialist(domain)
@@ -139,7 +139,7 @@ class SpecializationTrigger:
             )
             
             if task_count >= self.min_tasks and success_rate >= self.min_success_rate:
-                domain = task_features.detected_domains[0] if task_features.detected_domains else "general"
+                domain = task_features.domains[0] if task_features.domains else "general"
                 return SpecializationDecision(
                     should_create=True,
                     reason=f"重复任务模式，执行 {task_count} 次，成功率 {success_rate:.0%}",
