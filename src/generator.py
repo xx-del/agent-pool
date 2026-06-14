@@ -54,10 +54,10 @@ class Generator:
         if is_specialist == 1 and specialization_domain:
             agent_id = f"specialist-{specialization_domain}-{timestamp}-{random_suffix}"
         else:
-            # 普通 Agent 保持原逻辑
+            # 普通 Agent 保持原逻辑，但添加随机后缀确保唯一性
             safe_name = task_description[:30].replace(" ", "-").lower()
             safe_name = "".join(c if c.isalnum() or c == "-" else "" for c in safe_name)
-            agent_id = f"{safe_name}-generated-{timestamp}"
+            agent_id = f"{safe_name}-generated-{timestamp}-{random_suffix}"
         
         # 推断能力
         if not required_capabilities:
