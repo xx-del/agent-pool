@@ -203,6 +203,78 @@ delegate_task(tasks=result['params']['tasks'])
 
 ---
 
+## 任务完成接口（2026-06-14 新增）
+
+### 概述
+
+任务完成后，Hermes AI 需调用接口记录状态，以便：
+1. 更新 Agent 成功率
+2. 触发自动优化机制
+3. 提供性能监控数据
+
+### 调用方式
+
+**方式 1: 通过 CLI**
+```bash
+python ~/.hermes/skills/openclaw-imports/agent-pool/bin/agent-pool \\
+  complete-task \\
+  --task-id <task_id> \\
+  --status <success|failed> \\
+  --duration <seconds> \\
+  --error <error_message>
+```
+
+**方式 2: 通过 Python 模块**
+```python
+from task_completion import TaskCompletionManager
+manager = TaskCompletionManager()
+manager.record_completion(
+    task_id=task_id,
+    status="success",  # 或 "failed"
+    duration=1.5,
+    error=None
+)
+```
+
+### AI 判断职责
+
+Hermes AI 负责判断任务是否成功，判断标准：
+
+**成功标准**：
+- ✅ 所有预期输出文件存在
+- ✅ 输出内容符合要求
+- ✅ 无未处理的错误
+
+**失败标准**：
+- ❌ 输出文件缺失
+- ❌ 输出内容不符合要求
+- ❌ 执行过程中出错
+
+### 示例
+
+```python
+# 在工作流执行后
+result = delegate_task(...)
+
+# AI 判断任务是否成功
+success = all([
+    os.path.exists(output_file),
+    validate_output(output_file),
+    result.get("exit_code") == 0
+])
+
+# 记录状态
+terminal(f"""
+python ~/.hermes/skills/openclaw-imports/agent-pool/bin/agent-pool \\
+  complete-task \\
+  --task-id {task_id} \\
+  --status {"success" if success else "failed"} \\
+  --duration {duration}
+""")
+```
+
+---
+
 ## 架构说明
 
 **双重入口**：
