@@ -648,7 +648,7 @@ class SmartMatcher:
             "skills": source_agent.get("skills", []),
             "capabilities": merged_caps,
             "preferences": source_agent.get("preferences", {}),
-            "keywords": list(set(source_agent.get("keywords", []) + task_features.domain_keywords)),
+            "keywords": list(set(source_agent.get("keywords", []) + (task_features.domain_keywords or []))),  # ← 添加 or [] 防止 None
             "evolvable": True,
             "is_specialist": 1,
             "specialization_domain": domain,
