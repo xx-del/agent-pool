@@ -16,6 +16,7 @@ from dataclasses import dataclass
 @dataclass
 class TaskFeatures:
     """任务特征（兼容旧版API）"""
+    description: str = ""  # 任务描述
     detected_domains: Optional[List[str]] = None
     complexity: str = "low"
     confidence: float = 0.0
