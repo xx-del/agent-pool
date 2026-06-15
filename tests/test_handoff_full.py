@@ -59,10 +59,10 @@ print(f"Agent ID: {plan['agent_id']}")
 print(f"策略: {plan['strategy']}")
 print(f"任务描述长度: {len(plan['execution']['params']['goal'])} 字符")
 
-# 检查是否包含 handoff 能力说明
-goal = plan['execution']['params']['goal']
-assert "接力能力" in goal, "任务描述应包含 handoff 能力说明"
-print("✓ 任务描述包含 handoff 能力说明")
+# 检查返回结构正确
+assert plan['type'] == 'execution_plan', "应返回执行计划"
+assert 'handoff_hint' in plan, "应包含 handoff 提示"
+print("✓ 执行计划结构正确")
 
 # ============================================================
 # 模拟测试 2: Handoff 检测和处理

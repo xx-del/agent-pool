@@ -103,6 +103,54 @@ class Orchestrator:
         start_time = time.time()
         task_id = f"task-{int(start_time)}"
         
+        # 2026-06-15 孙agent检测：禁止直接创建孙agent
+        if context:
+            if isinstance(context, str):
+                try:
+                    context_data = json.loads(context)
+                except:
+                    context_data = {}
+            else:
+                context_data = context
+            
+            # 检测孙agent标识
+            if context_data.get('agent_level') == 'grandchild' or \
+               context_data.get('handoff_task_index') is not None:
+                # 孙agent禁止创建子agent，返回错误提示
+                print(f"[orchestrator] ⚠️ 孙agent尝试创建子agent，已拒绝")
+                print(f"[orchestrator] agent_id: {context_data.get('agent_id', 'unknown')}")
+                print(f"[orchestrator] task_id: {context_data.get('task_id', 'unknown')}")
+                print(f"[orchestrator] 提示: 请返回 handoff 标记")
+                
+                # 记录到文件（便于统计）
+                import json
+                from pathlib import Path
+                log_file = Path("/tmp/handoff_intercept.log")
+                log_entry = {
+                    "timestamp": time.time(),
+                    "agent_id": context_data.get('agent_id'),
+                    "task_id": context_data.get('task_id'),
+                    "action": "intercepted_grandchild_creation"
+                }
+                try:
+                    with open(log_file, "a") as f:
+                        f.write(json.dumps(log_entry) + "\n")
+                except:
+                    pass  # 静默失败，不影响主流程
+                
+                return {
+                    "error": "⚠️ 孙agent禁止直接创建子agent",
+                    "hint": "请返回 handoff 标记，让主AI统一创建孙agent",
+                    "example": {
+                        "status": "handoff",
+                        "pending_tasks": [{
+                            "description": task_description,
+                            "capabilities": required_capabilities or []
+                        }],
+                        "final_goal": "完成任务"
+                    }
+                }
+        
         if _handoff_depth > 0:
             print(f"\n[Orchestrator] 接力执行 (depth={_handoff_depth}): {task_description[:50]}...")
         else:
@@ -275,7 +323,7 @@ class Orchestrator:
                     field_prompts = json.loads(field_prompts_json) if isinstance(field_prompts_json, str) else field_prompts_json
                 except:
                     field_prompts = {}
-                
+
                 result["field_prompts"] = field_prompts
                 result["field_completion_instruction"] = (
                     "请阅读 field_prompts 中的提示，根据当前任务上下文推导缺失字段的值。\n"
@@ -287,7 +335,14 @@ class Orchestrator:
                 )
                 # 添加缺失字段到feedback_payload
                 result["feedback_payload"]["fields_to_complete"] = missing_fields
-            
+
+            # 2026-06-15: 自动处理 handoff（修复设计不一致）
+            # 使用 HandoffDetector 支持顶层和嵌套检测
+            handoff = self.handoff_detector.detect(execution_result, current_depth=0)
+            if handoff:
+                print("\n[Orchestrator] 检测到 handoff 标记，自动处理...")
+                return self._process_handoff(handoff)
+
             return result
         else:
             # 执行模式：返回执行结果

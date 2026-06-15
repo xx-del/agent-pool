@@ -152,6 +152,39 @@ assert req2.summary == req.summary
 print(f"✓ HandoffRequest 序列化/反序列化成功")
 
 # ============================================================
+# 测试 6: delegate_task 包装格式检测（嵌套）
+# ============================================================
+print("\n[测试 6] delegate_task 包装格式检测（嵌套）")
+print("-" * 70)
+
+# 模拟 delegate_tool 包装后的返回值
+wrapped_result = {
+    "results": [{
+        "status": "handoff",
+        "summary": "需要并行处理 3 个数据集",
+        "completed": ["已完成数据提取", "已完成数据清洗"],
+        "pending_tasks": [
+            {"description": "处理数据集A", "capabilities": ["data_processing"]},
+            {"description": "处理数据集B", "capabilities": ["data_processing"]},
+        ],
+        "final_goal": "合并所有结果"
+    }],
+    "total_duration_seconds": 71.18
+}
+
+handoff = detector.detect(wrapped_result)
+
+assert handoff is not None, "应检测到嵌套在 results[0] 中的 handoff"
+assert handoff.summary == "需要并行处理 3 个数据集"
+assert len(handoff.pending_tasks) == 2
+assert handoff.final_goal == "合并所有结果"
+
+print(f"✓ 嵌套检测成功")
+print(f"  Summary: {handoff.summary}")
+print(f"  Pending tasks: {len(handoff.pending_tasks)}")
+print(f"  Final goal: {handoff.final_goal}")
+
+# ============================================================
 # 总结
 # ============================================================
 print("\n" + "=" * 70)
