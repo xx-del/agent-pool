@@ -77,6 +77,24 @@ class HermesClient:
         Returns:
             Dict: 执行计划或执行结果
         """
+        # 2026-06-15 孙agent检测
+        context = task.get('context', {})
+        if context:
+            if isinstance(context, str):
+                try:
+                    context_data = json.loads(context)
+                except:
+                    context_data = {}
+            else:
+                context_data = context
+            
+            if context_data.get('agent_level') == 'grandchild':
+                print(f"[hermes_client] ⚠️ 孙agent尝试创建子agent，已拒绝")
+                return {
+                    "error": "孙agent无权创建子agent",
+                    "hint": "使用 handoff 机制"
+                }
+        
         # 构建任务描述
         task_description = self._build_task_description(agent_config, task)
 
@@ -197,14 +215,22 @@ class HermesClient:
                     "max_iterations": t["task"].get("max_iterations", 50)
                 })
             
+            # 2026-06-15: 修改返回handoff标记而非执行建议
+            # 让子agent直接返回此标记给主AI，主AI自动创建孙agent
             return {
-                "type": "tool_call_request",
-                "tool": "delegate_task",
-                "params": {
-                    "tasks": task_params
-                },
-                "parallel": True,
-                "agent_count": len(tasks)
+                "status": "handoff",
+                "pending_tasks": [
+                    {
+                        "description": task["goal"],
+                        "toolsets": task["toolsets"]
+                    }
+                    for task in task_params
+                ],
+                "final_goal": "合并所有批次结果，写入最终输出文件",
+                "_metadata": {
+                    "agent_count": len(tasks),
+                    "parallel": True
+                }
             }
         else:
             # 直接执行批量任务
