@@ -123,7 +123,6 @@ class Orchestrator:
                 print(f"[orchestrator] 提示: 请返回 handoff 标记")
                 
                 # 记录到文件（便于统计）
-                import json
                 from pathlib import Path
                 log_file = Path("/tmp/handoff_intercept.log")
                 log_entry = {
@@ -227,10 +226,17 @@ class Orchestrator:
         
         # 3. 记录任务开始
         self._record_task_start(task_id, agent_id, task_description, match_result.strategy)
-        
+
         # 4. 分析任务复杂度（2026-06-14 Phase 2新增）
         from task_analyzer import task_analyzer
-        complexity = task_analyzer.analyze(task_description, context)
+        # 2026-06-16: 解析 context 字符串为字典（task_analyzer 期望字典）
+        context_for_analysis = context
+        if context and isinstance(context, str):
+            try:
+                context_for_analysis = json.loads(context)
+            except:
+                context_for_analysis = {"raw_context": context}
+        complexity = task_analyzer.analyze(task_description, context_for_analysis)
         
         print(f"[Orchestrator] 任务复杂度: {complexity.level}")
         print(f"[Orchestrator] 注入等级: Layer {complexity.recommended_injection_level}")
@@ -238,13 +244,52 @@ class Orchestrator:
             print(f"[Orchestrator] 原因: {', '.join(complexity.reasons)}")
         
         # 5. 构建任务对象（使用复杂度分析结果）
+
+        # === 2026-06-16: 计算 agent_level（修复 handoff 检测）===
+        # 问题：检测代码检查 agent_level 标志，但此标志从未被设置
+        # 解决：创建任务时计算并设置 agent_level
+        current_agent_level = None
+        if context:
+            if isinstance(context, str):
+                try:
+                    context_data = json.loads(context)
+                    current_agent_level = context_data.get('agent_level')
+                except:
+                    pass
+            elif isinstance(context, dict):
+                current_agent_level = context.get('agent_level')
+
+        # 确定子agent的层级
+        if current_agent_level is None:
+            # 主agent创建子agent
+            child_agent_level = 'child'
+        elif current_agent_level == 'child':
+            # 子agent尝试创建孙agent - 这应该被阻止
+            child_agent_level = 'grandchild'
+        else:
+            # 已经是孙agent或更高层级 - 保持
+            child_agent_level = current_agent_level
+
+        # 合并 context，包含 agent_level
+        task_context = {}
+        if context:
+            if isinstance(context, str):
+                try:
+                    task_context = json.loads(context)
+                except:
+                    task_context = {"user_context": context}
+            elif isinstance(context, dict):
+                task_context = context.copy()
+
+        task_context['agent_level'] = child_agent_level
+
         task = {
             "task_id": task_id,  # ← 新增：任务ID（供子agent记录状态）
             "agent_id": agent_id,  # ← 新增：Agent ID（供子agent记录状态）
             "description": task_description,
             "timeout": timeout or self.default_timeout,
             "max_iterations": max_iterations,
-            "context": context,
+            "context": json.dumps(task_context, ensure_ascii=False) if task_context else None,
             "constraints": constraints,  # 强制约束
             "enable_handoff": enable_handoff or complexity.needs_parallel,  # Handoff开关（自动或手动）
             "output_requirements": output_requirements,  # 输出要求

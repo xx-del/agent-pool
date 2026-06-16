@@ -380,30 +380,39 @@ class HermesClient:
     def _build_context(self, agent_config: Dict, task: Dict) -> Optional[str]:
         """
         构建精简上下文（仅保留任务特定信息）
-    
+
         优化原则：
         1. 移除Agent ID（子agent不需要）
         2. 移除角色/能力（已在Goal中）
         3. 仅保留任务特定上下文
-    
+
         2026-06-14 优化：Context从固定2,000字符减少至按需注入
         2026-06-14 新增：注入 task_id/agent_id 供子agent记录状态
+        2026-06-16 修复：确保 agent_level 从 task.context 正确传播
         """
         context_data = {}
-    
+
         # 注入任务元数据（供子agent记录任务状态）
         if "task_id" in task:
             context_data["task_id"] = task["task_id"]
         if "agent_id" in task:
             context_data["agent_id"] = task["agent_id"]
-    
-        # 合并用户提供的上下文
+
+        # 合并用户提供的上下文（包括 agent_level）
         if task.get("context"):
             if isinstance(task["context"], dict):
                 context_data.update(task["context"])
             else:
-                context_data["user_context"] = str(task["context"])
-    
+                # 2026-06-16: 尝试解析 JSON 字符串，确保 agent_level 被传播
+                try:
+                    parsed_context = json.loads(task["context"])
+                    if isinstance(parsed_context, dict):
+                        context_data.update(parsed_context)
+                    else:
+                        context_data["user_context"] = str(task["context"])
+                except:
+                    context_data["user_context"] = str(task["context"])
+
         return json.dumps(context_data, ensure_ascii=False) if context_data else None
     
     def _infer_toolsets(self, capabilities: List[str]) -> List[str]:
