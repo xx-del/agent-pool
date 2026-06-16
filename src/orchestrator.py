@@ -257,8 +257,14 @@ class Orchestrator:
             task=task,
             agent_config=agent_config
         )
-        
-        # 6. 返回结果
+
+        # 2026-06-16: Handoff检测移到if/else之前，确保execute模式也能处理
+        handoff = self.handoff_detector.detect(execution_result, current_depth=0)
+        if handoff:
+            print("\n[Orchestrator] 检测到 handoff 标记，自动处理...")
+            return self._process_handoff(handoff)
+
+        # 7. 返回结果
         if self.mode == "plan" or execution_result.get("mode_degraded"):
             # 检测是否有缺失字段
             missing_fields = field_completer.detect_missing_fields(agent_config)
@@ -335,13 +341,6 @@ class Orchestrator:
                 )
                 # 添加缺失字段到feedback_payload
                 result["feedback_payload"]["fields_to_complete"] = missing_fields
-
-            # 2026-06-15: 自动处理 handoff（修复设计不一致）
-            # 使用 HandoffDetector 支持顶层和嵌套检测
-            handoff = self.handoff_detector.detect(execution_result, current_depth=0)
-            if handoff:
-                print("\n[Orchestrator] 检测到 handoff 标记，自动处理...")
-                return self._process_handoff(handoff)
 
             return result
         else:
