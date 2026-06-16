@@ -36,7 +36,10 @@ class HandoffRequest:
     final_goal: str = ""
     context: Dict = field(default_factory=dict)
     depth: int = 0  # 当前接力深度
-    
+    # 新增：原始调用者信息（用于结果回传）
+    caller_agent_id: Optional[str] = None
+    caller_task_id: Optional[str] = None
+
     def to_dict(self) -> Dict:
         return {
             "status": self.status,
@@ -45,9 +48,11 @@ class HandoffRequest:
             "pending_tasks": self.pending_tasks,
             "final_goal": self.final_goal,
             "context": self.context,
-            "depth": self.depth
+            "depth": self.depth,
+            "caller_agent_id": self.caller_agent_id,
+            "caller_task_id": self.caller_task_id
         }
-    
+
     @classmethod
     def from_dict(cls, data: Dict) -> 'HandoffRequest':
         return cls(
@@ -57,7 +62,9 @@ class HandoffRequest:
             pending_tasks=data.get("pending_tasks", []),
             final_goal=data.get("final_goal", ""),
             context=data.get("context", {}),
-            depth=data.get("depth", 0)
+            depth=data.get("depth", 0),
+            caller_agent_id=data.get("caller_agent_id") or data.get("_metadata", {}).get("original_agent_id"),
+            caller_task_id=data.get("caller_task_id") or data.get("_metadata", {}).get("original_task_id")
         )
 
 
@@ -216,23 +223,25 @@ class HandoffHandler:
     def _process_handoff(self, handoff: HandoffRequest) -> Dict:
         """
         处理接力请求
-        
+
         Args:
             handoff: 接力请求
-        
+
         Returns:
-            最终结果
+            最终结果（包含原始调用者信息）
         """
         print(f"\n[Handoff] 检测到接力请求 (depth={handoff.depth})")
         print(f"  Summary: {handoff.summary}")
         print(f"  Pending tasks: {len(handoff.pending_tasks)}")
         print(f"  Final goal: {handoff.final_goal[:50]}...")
-        
+        if handoff.caller_agent_id:
+            print(f"  Caller Agent: {handoff.caller_agent_id}")
+
         # 1. 并行执行 pending_tasks
         parallel_results = []
         if handoff.pending_tasks:
             print(f"\n[Handoff] 并行执行 {len(handoff.pending_tasks)} 个任务...")
-            
+
             # 构建 batch_execute 格式
             tasks = []
             for pt in handoff.pending_tasks:
@@ -241,16 +250,16 @@ class HandoffHandler:
                     "capabilities": pt.get("capabilities"),
                     "context": pt.get("context")
                 })
-            
+
             parallel_results = self.orchestrator.batch_execute(
-                tasks, 
+                tasks,
                 parallel=True
             )
-        
+
         # 2. 创建接力 agent 完成最终目标
         if handoff.final_goal:
             print(f"\n[Handoff] 创建接力 agent 完成最终目标...")
-            
+
             # 构建接力上下文
             relay_context = {
                 "handoff_summary": handoff.summary,
@@ -258,32 +267,49 @@ class HandoffHandler:
                 "parallel_results": self._extract_summaries(parallel_results),
                 "original_context": handoff.context
             }
-            
+
             relay_result = self.orchestrator.execute(
                 task_description=handoff.final_goal,
                 context=relay_context,
                 _handoff_depth=handoff.depth  # 传递深度
             )
-            
+
             # 递归检测接力 agent 是否也需要接力
             final_result = self.handle_if_needed(relay_result, handoff.depth)
-            
-            return {
+
+            # 构建返回结果（包含原始调用者信息）
+            result = {
                 "status": "completed",
                 "summary": f"接力完成 (depth={handoff.depth})",
                 "handoff_summary": handoff.summary,
                 "parallel_tasks_count": len(handoff.pending_tasks),
                 "final_result": final_result
             }
+
+            # 添加原始调用者信息（用于结果回传）
+            if handoff.caller_agent_id:
+                result["caller_agent_id"] = handoff.caller_agent_id
+            if handoff.caller_task_id:
+                result["caller_task_id"] = handoff.caller_task_id
+
+            return result
         else:
             # 没有最终目标，直接汇总结果
-            return {
+            result = {
                 "status": "completed",
                 "summary": f"并行任务完成 (depth={handoff.depth})",
                 "handoff_summary": handoff.summary,
                 "completed_steps": handoff.completed,
                 "parallel_results": parallel_results
             }
+
+            # 添加原始调用者信息
+            if handoff.caller_agent_id:
+                result["caller_agent_id"] = handoff.caller_agent_id
+            if handoff.caller_task_id:
+                result["caller_task_id"] = handoff.caller_task_id
+
+            return result
     
     def _extract_summaries(self, results: Any) -> List[str]:
         """从结果中提取摘要"""

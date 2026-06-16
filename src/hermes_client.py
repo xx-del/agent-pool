@@ -89,10 +89,24 @@ class HermesClient:
                 context_data = context
             
             if context_data.get('agent_level') == 'grandchild':
-                print(f"[hermes_client] ⚠️ 孙agent尝试创建子agent，已拒绝")
+                print(f"[hermes_client] ⚠️ 孙agent尝试创建子agent，返回handoff标记")
+                # 返回 handoff 标记，让主agent创建孙agent
                 return {
-                    "error": "孙agent无权创建子agent",
-                    "hint": "使用 handoff 机制"
+                    "status": "handoff",
+                    "summary": f"子agent请求创建孙agent: {task.get('description', '')[:50]}",
+                    "pending_tasks": [
+                        {
+                            "description": task.get("description", ""),
+                            "toolsets": get_default_toolsets(),
+                            "context": context_data
+                        }
+                    ],
+                    "final_goal": "完成子agent请求的任务，将结果返回给子agent继续处理",
+                    "_metadata": {
+                        "caller_agent_level": "grandchild",
+                        "original_agent_id": context_data.get("agent_id"),
+                        "original_task_id": context_data.get("task_id")
+                    }
                 }
         
         # 构建任务描述
