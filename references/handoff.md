@@ -72,46 +72,55 @@ result = orchestrator.execute_with_handoff(
 - 最大接力深度：3 层
 - 接力 agent 不能再返回 handoff（超过深度限制时忽略）
 
-## Handoff 检测（⚠️ 主AI必须主动执行）
+## Handoff 自动处理机制（2026-06-16 更新）
 
-**关键发现（2026-05-22）**：Handoff 处理逻辑通过文本注入到 context 中，主AI必须主动检测。
+### 当前实现
+
+**重要**：Handoff 检测和处理已完全自动化，无需主AI干预。
+
+当子 agent 返回 handoff 标记时，agent-pool 的 `Orchestrator.execute()` 方法会：
+1. 自动检测 handoff 标记（支持顶层和嵌套格式）
+2. 自动调用 `_process_handoff()` 处理
+3. 并行执行 `pending_tasks`
+4. 创建接力 agent 完成 `final_goal`
+5. 返回最终结果给调用者
+
+**代码位置**：`src/orchestrator.py:261-265`
 
 ```python
-# 在主 Agent 中
-import subprocess
-import json
-
-# 1. 获取执行计划
-plan = orchestrator.execute("检测凭证")
-
-# 2. 执行（使用 delegate_task）
-result = delegate_task(plan['execution']['params'])
-
-# 3. ⚠️ 主AI必须主动检测 handoff（context中的文本不会自动执行）
-if result.get("status") == "handoff":
-    pending_tasks = result.get("pending_tasks", [])
-    final_goal = result.get("final_goal", "")
-    
-    # 并行执行孙Agent
-    delegate_task(tasks=pending_tasks)
-    
-    # 如果有接力任务
-    if final_goal:
-        delegate_task(goal=final_goal)
-
-# 4. 回传反馈
-feedback_result = subprocess.run(
-    ["python", "bin/agent-pool", "feedback", 
-     "--agent-id", plan['agent_id'],
-     "--result", json.dumps({"success": True, "duration": 120})],
-    capture_output=True, text=True
-)
+# 2026-06-16: Handoff检测移到if/else之前，确保execute模式也能处理
+handoff = self.handoff_detector.detect(execution_result, current_depth=0)
+if handoff:
+    print("\n[Orchestrator] 检测到 handoff 标记，自动处理...")
+    return self._process_handoff(handoff)
 ```
 
-**常见错误**：
-- ❌ 主AI执行delegate_task后未检查返回值的handoff标记
-- ❌ 子Agent直接完成任务未返回handoff（应该返回并让主AI启动并行）
+### 历史参考（2026-05-22 旧实现）
 
-**正确模式**：
-- ✅ 子Agent发现超过30条URL → 返回handoff标记
-- ✅ 主AI检测到handoff → 调用delegate_task(tasks=[...])并行
+<details>
+<summary>点击查看历史实现（已废弃）</summary>
+
+**旧方案**：Handoff 处理逻辑通过文本注入到 context 中，主AI必须主动检测。
+
+```python
+# 已废弃 - 仅供参考
+# 主AI需要手动检测 handoff 并调用 delegate_task
+if result.get("status") == "handoff":
+    delegate_task(tasks=result['pending_tasks'])
+```
+
+**问题**：
+- 依赖主AI主动检测，容易遗漏
+- execute 模式下检测代码位置错误，导致 handoff 被跳过
+
+**2026-06-16 修复**：
+- 将 handoff 检测移到 if/else 分支之前
+- plan 和 execute 模式都能自动处理
+
+</details>
+
+### 正确理解
+
+- ✅ 子agent发现需要并行 → 返回handoff标记
+- ✅ agent-pool自动检测并处理 → 创建孙agent并行执行
+- ✅ 主AI收到最终结果 → 无需干预
