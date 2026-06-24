@@ -229,22 +229,17 @@ class HermesClient:
                     "max_iterations": t["task"].get("max_iterations", 50)
                 })
             
-            # 2026-06-15: 修改返回handoff标记而非执行建议
-            # 让子agent直接返回此标记给主AI，主AI自动创建孙agent
+            # [回滚 2026-06-23] 恢复原始 tool_call_request 返回格式
+            # 子agent通过 CLI 调用 agent-pool 后返回 HANDOFF: 文本标记
+            # 主agent通过 context 中的「Handoff 自动处理」指令识别并创建孙agent
             return {
-                "status": "handoff",
-                "pending_tasks": [
-                    {
-                        "description": task["goal"],
-                        "toolsets": task["toolsets"]
-                    }
-                    for task in task_params
-                ],
-                "final_goal": "合并所有批次结果，写入最终输出文件",
-                "_metadata": {
-                    "agent_count": len(tasks),
-                    "parallel": True
-                }
+                "type": "tool_call_request",
+                "tool": "delegate_task",
+                "params": {
+                    "tasks": task_params
+                },
+                "parallel": True,
+                "agent_count": len(tasks)
             }
         else:
             # 直接执行批量任务
@@ -355,12 +350,12 @@ class HermesClient:
         if level >= 1:
             # 4. 输出要求
             if task.get("output_requirements"):
-                parts.append("\n## 输出要求")
+                parts.append("## 输出要求")
                 parts.append(task["output_requirements"])
             
             # 5. 上下文
             if task.get("context"):
-                parts.append("\n## 上下文")
+                parts.append("## 上下文")
                 if isinstance(task["context"], dict):
                     parts.append(json.dumps(task["context"], ensure_ascii=False))
                 else:
@@ -498,16 +493,3 @@ if __name__ == "__main__":
         "capabilities": ["security", "cli_execution"],
         "skills": ["security", "credential-detection-manual"]
     }
-    
-    task = {
-        "description": "检测代码中的敏感凭证泄露",
-        "timeout": 300,
-        "max_iterations": 50
-    }
-    
-    result = hermes_client.spawn_subagent("security-scanner", task, agent_config)
-    
-    print("\n执行计划:")
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    
-    print("\n[✓] Hermes Client 测试完成")
