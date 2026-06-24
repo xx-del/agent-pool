@@ -344,7 +344,38 @@ class SmartMatcher:
                 return candidate
 
         return None
-    
+
+    def _build_candidate_pool(self, results: List[Dict],
+                               task_description: str,
+                               limit: int = 5) -> List[Dict]:
+        """构建仲裁候选池——从 Top N 中提取完整 Agent 档案"""
+        from registry import registry
+
+        candidates = []
+        for r in results[:limit]:
+            agent = registry.get_agent(r["agent_id"])
+            if not agent:
+                continue
+            candidates.append({
+                "agent_id": r["agent_id"],
+                "similarity": r["similarity"],
+                "name": agent.get("name", ""),
+                "role": agent.get("role", ""),
+                "description": agent.get("description", "")[:200],
+                "capabilities": agent.get("capabilities", []),
+                "total_tasks": agent.get("total_tasks", 0),
+                "success_rate": agent.get("success_rate", 0),
+                "personality": agent.get("personality", "balanced"),
+                "is_specialist": agent.get("is_specialist", 0),
+                "specialization_domain": agent.get("specialization_domain", ""),
+                "breakdown": {
+                    "desc_similarity": r.get("desc_similarity", 0),
+                    "cap_similarity": r.get("cap_similarity", 0),
+                    "role_similarity": r.get("role_similarity", 0),
+                }
+            })
+        return candidates
+
     def _try_borrow_for_specialist(self, task_description: str,
                                     task_features: TaskFeatures,
                                     required_capabilities: List[str]) -> Dict:

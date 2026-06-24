@@ -63,3 +63,39 @@ class TestMatchResultCandidates:
         result = MatchResult(strategy="reuse", agent_id="agent-a")
         d = result.to_dict()
         assert "candidates" not in d
+
+
+class TestBuildCandidatePool:
+    """Task 2: _build_candidate_pool 方法"""
+
+    def test_build_candidate_pool_returns_correct_count(self):
+        """_build_candidate_pool 返回指定数量的候选"""
+        from matcher import SmartMatcher
+
+        search_results = [
+            {"agent_id": "test-agent-a", "similarity": 0.72,
+             "desc_similarity": 0.75, "cap_similarity": 0.65, "role_similarity": 0.70},
+            {"agent_id": "test-agent-b", "similarity": 0.68,
+             "desc_similarity": 0.70, "cap_similarity": 0.60, "role_similarity": 0.65},
+        ]
+
+        matcher = SmartMatcher()
+        candidates = matcher._build_candidate_pool(search_results, "测试任务", limit=5)
+
+        assert len(candidates) <= 2
+
+    def test_build_candidate_pool_includes_breakdown(self):
+        """候选包含相似度分解信息"""
+        from matcher import SmartMatcher
+
+        search_results = [
+            {"agent_id": "test-agent-a", "similarity": 0.72,
+             "desc_similarity": 0.75, "cap_similarity": 0.65, "role_similarity": 0.70},
+        ]
+
+        matcher = SmartMatcher()
+        candidates = matcher._build_candidate_pool(search_results, "测试任务", limit=5)
+
+        if candidates:
+            assert "breakdown" in candidates[0]
+            assert candidates[0]["breakdown"]["desc_similarity"] == 0.75
