@@ -40,13 +40,15 @@ class MatchResult:
     
     def __init__(self, strategy: str, agent_id: str = None,
                  similarity: float = 0.0, config: Dict = None,
-                 message: str = "", task_features: TaskFeatures = None):
+                 message: str = "", task_features: TaskFeatures = None,
+                 candidates: List[Dict] = None):
         self.strategy = strategy  # reuse / borrow / generate / reuse_specialist / create_specialist
         self.agent_id = agent_id
         self.similarity = similarity
         self.config = config or {}
         self.message = message
         self.task_features = task_features  # 任务特征
+        self.candidates = candidates or []  # LLM仲裁候选池
     
     def to_dict(self) -> Dict[str, Any]:
         result = {
@@ -56,6 +58,8 @@ class MatchResult:
             "config": self.config,
             "message": self.message
         }
+        if self.candidates:
+            result["candidates"] = self.candidates
         if self.task_features:
             result["task_features"] = {
                 "complexity": self.task_features.complexity,
