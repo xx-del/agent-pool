@@ -76,6 +76,7 @@ class Orchestrator:
                 timeout: int = None,
                 context: Dict = None,
                 max_iterations: int = 50,
+                agent_id: str = None,
                 _handoff_depth: int = 0,
                 source_workflow: str = None,
                 constraints: List[str] = None,
@@ -91,6 +92,7 @@ class Orchestrator:
             timeout: 超时时间
             context: 执行上下文
             max_iterations: 最大迭代次数
+            agent_id: 指定 Agent ID（跳过匹配，直接使用）
             _handoff_depth: 内部使用，接力深度
             source_workflow: 来源工作流名称（用于专家匹配隔离）
             constraints: 强制约束列表（2026-06-14 新增）
@@ -156,9 +158,23 @@ class Orchestrator:
             print(f"\n[Orchestrator] 开始执行任务: {task_description}")
             print(f"[Orchestrator] 模式: {self.mode}")
         
-        # 1. 匹配 Agent（传递工作流上下文）
-        workflow_context = {"workflow_name": source_workflow} if source_workflow else None
-        match_result = matcher.match(task_description, required_capabilities, workflow_context=workflow_context)
+        # 0. 如果指定了 agent_id，跳过匹配直接使用
+        if agent_id:
+            agent_config = registry.get_agent(agent_id)
+            if not agent_config:
+                return {"error": f"Agent {agent_id} 不存在"}
+
+            match_result = MatchResult(
+                strategy="arbitrate_selected",
+                agent_id=agent_id,
+                similarity=1.0,
+                config=agent_config,
+                message=f"LLM 仲裁选定 Agent: {agent_id}"
+            )
+        else:
+            # 1. 匹配 Agent（传递工作流上下文）
+            workflow_context = {"workflow_name": source_workflow} if source_workflow else None
+            match_result = matcher.match(task_description, required_capabilities, workflow_context=workflow_context)
         
         print(f"[Orchestrator] 匹配策略: {match_result.strategy}")
         print(f"[Orchestrator] {match_result.message}")
@@ -211,6 +227,12 @@ class Orchestrator:
             )
             agent_config = registry.get_agent(agent_id)
             print(f"[Orchestrator] 创建专家 Agent: {agent_id} (领域: {specialization_domain})")
+            
+        elif match_result.strategy == "arbitrate_selected":
+            # LLM 仲裁选定，直接使用现有 Agent
+            agent_id = match_result.agent_id
+            agent_config = match_result.config
+            print(f"[Orchestrator] 使用仲裁选定 Agent: {agent_id}")
             
         else:  # generate
             # 生成新 Agent
@@ -352,6 +374,9 @@ class Orchestrator:
                     "callback": "任务完成后状态会自动更新"
                 },
                 
+                # === 仲裁信息（可选，仅灰色地带有候选池时）===
+                "arbitration": self._build_arbitration_info(match_result, agent_id, task_description) if hasattr(match_result, 'candidates') and match_result.candidates else None,
+                
                 "execution": execution_result,
                 "message": f"请使用 delegate_task 工具执行任务: {task_description}",
                 "mode_degraded": execution_result.get("mode_degraded", False),
@@ -386,6 +411,12 @@ class Orchestrator:
                 )
                 # 添加缺失字段到feedback_payload
                 result["feedback_payload"]["fields_to_complete"] = missing_fields
+            
+            # 更新统计（plan 模式也记录——Agent 被选中执行了一次）
+            if agent_id and match_result.strategy not in ("generate",):
+                duration = time.time() - start_time
+                registry.update_agent_stats(agent_id, success=True, duration=duration)
+                print(f"[Orchestrator] plan 模式更新 Agent stats: {agent_id}")
 
             return result
         else:
@@ -554,9 +585,25 @@ class Orchestrator:
             "reuse_specialist": f"找到专家 Agent，领域匹配度高 ({match_result.similarity:.2f})",
             "borrow": f"借用相似 Agent ({match_result.similarity:.2f})，调整配置",
             "generate": "未找到匹配 Agent，生成新 Agent",
-            "create_specialist": "检测到特定领域任务，创建专家 Agent"
+            "create_specialist": "检测到特定领域任务，创建专家 Agent",
+            "arbitrate_selected": f"LLM 仲裁选定 Agent ({match_result.similarity:.2f})"
         }
         return reasons.get(match_result.strategy, "未知策略")
+
+    def _build_arbitration_info(self, match_result, current_agent_id: str,
+                                 task_description: str) -> Dict:
+        """构建仲裁信息"""
+        return {
+            "available": True,
+            "similarity": match_result.similarity,
+            "reason": f"匹配在灰色地带 ({match_result.similarity:.2f})，提供 {len(match_result.candidates)} 个候选",
+            "default_agent": current_agent_id,
+            "candidates": match_result.candidates,
+            "action_hint": (
+                f"当前使用 Agent: {current_agent_id}。如需换用:\n"
+                f"agent-pool execute '{task_description[:50]}...' --agent-id <目标ID>"
+            )
+        }
     
     def _record_task_end(self, task_id: str, success: bool,
                          duration: float, result: Dict):
