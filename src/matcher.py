@@ -524,11 +524,18 @@ class SmartMatcher:
                     task_description,
                     required_capabilities
                 )
+                
+                # 构建候选池（附加信息，不改变策略）
+                candidates = self._build_candidate_pool(
+                    comprehensive_results, task_description, limit=5
+                )
+                
                 return MatchResult(
                     strategy="borrow",
                     agent_id=agent_id,
                     similarity=similarity,
                     config=borrowed_config,
+                    candidates=candidates,
                     message=f"借用 Agent {agent_id} 配置 (相似度: {similarity:.4f}){breakdown_info}",
                     task_features=task_features
                 )

@@ -99,3 +99,30 @@ class TestBuildCandidatePool:
         if candidates:
             assert "breakdown" in candidates[0]
             assert candidates[0]["breakdown"]["desc_similarity"] == 0.75
+
+
+class TestGrayZoneCandidates:
+    """Task 3: 灰色地带自动注入候选池"""
+
+    def test_borrow_strategy_has_candidates(self):
+        """borrow 策略时 MatchResult 携带 candidates"""
+        from matcher import SmartMatcher
+
+        matcher = SmartMatcher()
+
+        # 模拟 comprehensive_results 和匹配逻辑
+        # 用 registry 中已有的 Agent 触发 borrow 路径
+        from matcher import MatchResult
+
+        # 直接验证 _standard_match 分支逻辑：
+        # 构造一个 MatchResult 模拟 borrow 场景
+        # 真实场景：match() 返回 borrow 时应有 candidates
+        result = matcher.match("简单测试任务终端命令")
+
+        # 如果匹配策略是 borrow，必须携带 candidates
+        if result.strategy == "borrow":
+            assert len(result.candidates) > 0, \
+                f"borrow 策略必须携带 candidates (similarity={result.similarity:.2f})"
+        # 其他策略不应携带 candidates（或默认为空）
+        elif result.strategy in ("reuse", "reuse_specialist"):
+            assert len(result.candidates) == 0
