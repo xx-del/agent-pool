@@ -331,7 +331,10 @@ class HermesClient:
         # 2. 任务描述（精简——只含当前步骤内容）
         task_desc = task.get("description", "")
         parts.append("## 任务")
-        parts.append(task_desc[:500])  # 截断防止意外膨胀
+        if len(task_desc) > 500:
+            import logging
+            logging.warning(f"[HermesClient] task_description 超过 500 字 ({len(task_desc)}), 建议检查输入源")
+        parts.append(task_desc)
         
         # 3. Agent角色
         if agent_config.get("role"):
