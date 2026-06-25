@@ -309,24 +309,14 @@ class HermesClient:
     
     def _build_task_description(self, agent_config: Dict, task: Dict) -> str:
         """
-        分层构建任务描述（智能注入）
-        
-        注入等级：
-        - Layer 0: 核心层（简单任务）- 约束 + 任务 + 角色
-        - Layer 1: 增强层（中等任务）- + 输出要求 + 上下文
-        - Layer 2: 专家层（复杂任务）- + Personality/Style/Values（已补全字段）
-        - Layer 3: 协作层（并行任务）- + Handoff说明
-        
-        2026-06-14 优化：
-        - Phase 1: 约束前置，注入精简（已完成）
-        - Phase 2: 分层注入，按需增强（当前）
+        构建任务描述（精简版）
+
+        goal 只包含当前步骤的任务描述 + 步骤级约束。
+        工作流全局信息、字段补全、并行指令全部放 context。
         """
         parts = []
         
-        # 获取注入等级（默认Layer 0）
-        level = task.get("injection_level", 0)
-        
-        # === Layer 0: 核心层（所有任务必须）===
+        # === 核心层（所有任务必须）===
         
         # 1. 强制约束（最优先）
         if task.get("constraints"):
@@ -336,53 +326,16 @@ class HermesClient:
                     parts.append(f"- {constraint}")
             else:
                 parts.append(f"- {task['constraints']}")
-            parts.append("")  # 空行分隔
+            parts.append("")
         
-        # 2. 任务描述（核心）
+        # 2. 任务描述（精简——只含当前步骤内容）
+        task_desc = task.get("description", "")
         parts.append("## 任务")
-        parts.append(task.get("description", ""))
+        parts.append(task_desc[:500])  # 截断防止意外膨胀
         
-        # 3. Agent角色（简化）
+        # 3. Agent角色
         if agent_config.get("role"):
             parts.append(f"\n角色: {agent_config['role']}")
-        
-        # === Layer 1: 增强层 ===
-        if level >= 1:
-            # 4. 输出要求
-            if task.get("output_requirements"):
-                parts.append("## 输出要求")
-                parts.append(task["output_requirements"])
-            
-            # 5. 上下文
-            if task.get("context"):
-                parts.append("## 上下文")
-                if isinstance(task["context"], dict):
-                    parts.append(json.dumps(task["context"], ensure_ascii=False))
-                else:
-                    parts.append(str(task["context"]))
-        
-        # === Layer 2: 专家层 ===
-        if level >= 2:
-            # 6. Personality（仅注入已补全的字段）
-            if agent_config.get("personality"):
-                parts.append(f"\n## 性格特征\n{agent_config['personality']}")
-            
-            # 7. Style
-            if agent_config.get("style"):
-                parts.append(f"\n## 输出风格\n{agent_config['style']}")
-            
-            # 8. Values
-            if agent_config.get("values"):
-                parts.append(f"\n## 决策优先级\n{agent_config['values']}")
-        
-        # === Layer 3: 协作层 ===
-        if level >= 3 and task.get("enable_handoff"):
-            # 9. Handoff能力（简洁版）
-            parts.append("\n## ⚠️ 并行处理要求")
-            parts.append("此任务需要并行执行，步骤：")
-            parts.append("1. 分解为独立子任务")
-            parts.append("2. 调用 agent-pool 获取并行计划")
-            parts.append("3. 使用 delegate_task(tasks=[...]) 并行执行")
         
         return "\n".join(parts)
     
@@ -421,7 +374,32 @@ class HermesClient:
                         context_data["user_context"] = str(task["context"])
                 except:
                     context_data["user_context"] = str(task["context"])
-
+        
+        # 注入 Agent 字段补全信息（供主 AI 查表推断用）
+        if agent_config.get("field_prompts"):
+            try:
+                fp = json.loads(agent_config["field_prompts"]) \
+                    if isinstance(agent_config["field_prompts"], str) \
+                    else agent_config["field_prompts"]
+                context_data["field_prompts"] = fp
+            except:
+                pass
+        
+        # 检测缺失字段
+        missing = []
+        for field in ["personality", "style", "values"]:
+            val = agent_config.get(field)
+            if val is None or val == "" or val == "None":
+                missing.append(field)
+        if missing:
+            context_data["missing_fields"] = missing
+            context_data["field_completion_instruction"] = (
+                "执行前，从 context.field_prompts 查表推断缺失字段值：\n"
+                "1. 根据 task_type 找到推荐的 personality/style/values\n"
+                "2. 输出 [FIELD_COMPLETION]{\"personality\": \"xxx\"}[/FIELD_COMPLETION]\n"
+                "3. 然后执行实际任务"
+            )
+        
         return json.dumps(context_data, ensure_ascii=False) if context_data else None
     
     def _infer_toolsets(self, capabilities: List[str]) -> List[str]:
