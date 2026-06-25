@@ -133,160 +133,165 @@ def infer_field_from_task(field: str, task_type: str) -> Any:
 class PromptTemplateGenerator:
     """提示词模板生成器（结构化版本）"""
 
-    def generate_personality_prompt(self, context: Dict) -> Dict:
-        """生成 personality 补全提示词（结构化）"""
+    def generate_personality_prompt(self, context: Dict) -> str:
+        """生成 personality 推断指导（自然语言）"""
         task_type = context.get('task_type', 'general')
-        recommended = infer_field_from_task('personality', task_type)
 
-        return {
-            'type': 'enum',
-            'field': 'personality',
-            'options': PERSONALITY_OPTIONS,
-            'recommended': recommended,
-            'task_mapping': PERSONALITY_TASK_MAPPING,
-            'default': PERSONALITY_DEFAULT,
-            'descriptions': PERSONALITY_DESCRIPTIONS,
-            'generated_at': datetime.now().isoformat(),
-        }
+        text = (
+            "personality 定义子 agent 执行任务时的性格特征，"
+            "决定以什么态度处理问题。\n"
+            "根据任务描述判断：\n"
+            "  - 如果任务需要深入探索、不放过每个细节 → thorough\n"
+            "  - 如果任务需要快速响应、优先解决核心问题 → concise\n"
+            "  - 如果任务需要逻辑严密、每个结论有依据 → rigorous\n"
+            "  - 如果任务需要创新方法、不怕失败 → creative\n"
+            "  - 如果不确定或需要灵活应变 → balanced\n"
+        )
 
-    def generate_style_prompt(self, context: Dict) -> Dict:
-        """生成 style 补全提示词（结构化）"""
+        if task_type in ("security", "vulnerability_scan", "research"):
+            text += "安全检测和研究类任务推荐 thorough（深入探索）。\n"
+        elif task_type in ("execution", "cli_execution", "monitoring"):
+            text += "执行类任务推荐 concise（快速响应）。\n"
+        elif task_type == "data_analysis":
+            text += "数据分析类任务推荐 rigorous（严谨验证）。\n"
+        elif task_type == "development":
+            text += "开发类任务推荐 creative（创新方法）。\n"
+
+        text += "输出：一个英文单词，不超过 20 字节。"
+        return text
+
+    def generate_style_prompt(self, context: Dict) -> str:
+        """生成 style 推断指导（自然语言）"""
         task_type = context.get('task_type', 'general')
-        recommended = infer_field_from_task('style', task_type)
 
-        return {
-            'type': 'enum',
-            'field': 'style',
-            'options': STYLE_OPTIONS,
-            'recommended': recommended,
-            'task_mapping': STYLE_TASK_MAPPING,
-            'default': STYLE_DEFAULT,
-            'generated_at': datetime.now().isoformat(),
-        }
+        text = (
+            "style 定义子 agent 的沟通风格，决定如何呈现过程和结果。\n"
+            "根据任务描述判断：\n"
+            "  - 如果任务需要详细记录过程、逐项说明 → detailed\n"
+            "  - 如果任务需要简洁输出、只看结论 → concise\n"
+            "  - 如果任务需要结构化报告、分门别类 → structured\n"
+            "  - 如果任务需要对话式交互、逐步引导 → dialogue\n"
+        )
 
-    def generate_values_prompt(self, context: Dict) -> Dict:
-        """生成 values 补全提示词（结构化）"""
+        if task_type in ("security", "data_analysis"):
+            text += "安全检测和数据分析类任务推荐 structured（结构化）。\n"
+        elif task_type in ("execution", "cli_execution", "monitoring"):
+            text += "执行类任务推荐 concise（简洁）。\n"
+        elif task_type in ("research", "development"):
+            text += "研究和开发类任务推荐 detailed（详细）。\n"
+
+        text += "输出：一个英文单词，不超过 20 字节。"
+        return text
+
+    def generate_values_prompt(self, context: Dict) -> str:
+        """生成 values 推断指导（自然语言）"""
         task_type = context.get('task_type', 'general')
-        recommended = infer_field_from_task('values', task_type)
 
-        return {
-            'type': 'enum_array',
-            'field': 'values',
-            'options': VALUES_OPTIONS,
-            'recommended': recommended,
-            'task_mapping': VALUES_TASK_MAPPING,
-            'default': VALUES_DEFAULT,
-            'generated_at': datetime.now().isoformat(),
-        }
+        text = (
+            "values 定义子 agent 的价值观优先级，决定取舍时的判断标准。\n"
+            "根据任务描述判断：\n"
+            "  - 如果任务要求结果精准无误 → accuracy\n"
+            "  - 如果任务要求快速完成 → speed\n"
+            "  - 如果任务要求全面覆盖、不遗漏 → completeness\n"
+            "  - 如果任务要求安全可控、不造成损害 → safety\n"
+            "  - 如果任务需要尝试新方法、探索未知 → innovation\n"
+            "可选多个值，按优先级排序。\n"
+        )
+
+        if task_type in ("security", "vulnerability_scan"):
+            text += "安全检测类任务推荐 accuracy, safety（精准优先，安全兜底）。\n"
+        elif task_type == "credential_detection":
+            text += "凭证检测类任务推荐 accuracy, safety（精准检测，安全处理）。\n"
+        elif task_type in ("execution", "cli_execution", "urgent"):
+            text += "执行类任务推荐 speed（速度优先）。\n"
+        elif task_type in ("research",):
+            text += "研究类任务推荐 completeness, accuracy（全面覆盖，精准分析）。\n"
+        elif task_type == "development":
+            text += "开发类任务推荐 innovation, accuracy（创新方法，确保正确）。\n"
+        elif task_type in ("testing", "data_analysis"):
+            text += "测试和分析类任务推荐 accuracy, completeness（精准全面）。\n"
+
+        text += "输出：英文单词列表（逗号分隔），不超过 50 字节。"
+        return text
 
     def generate_role_guidance(self, context: Dict) -> str:
-        """生成 role 推断指导（自然语言）"""
+        """生成 role 推断指导（自然语言，含字段定义+推理方法+字节限制）"""
         task_type = context.get('task_type', 'general')
 
-        guidance_map = {
-            "security":
-                "根据任务类型推断 Agent 角色：\n"
-                "安全检测、漏洞扫描、凭证检测类任务 → 应使用 security_specialist\n"
-                "（专注安全检测，擅长漏洞识别和风险评估）\n"
-                "请根据实际任务描述选择最匹配的角色，例如：\n"
-                "  - 扫描端口 → security_specialist\n"
-                "  - 检测凭证泄露 → security_specialist",
-            "execution":
-                "根据任务类型推断 Agent 角色：\n"
-                "命令行执行、脚本运行、任务处理类任务 → 应使用 executor\n"
-                "（快速执行者，擅长命令行操作和任务处理，注重效率）\n"
-                "请根据实际任务描述选择最匹配的角色，例如：\n"
-                "  - 运行命令 → executor\n"
-                "  - 执行脚本 → executor",
-            "research":
-                "根据任务类型推断 Agent 角色：\n"
-                "调研分析、信息收集、技术研究类任务 → 应使用 researcher\n"
-                "（深入研究，擅长信息收集和综合分析，注重全面性）\n"
-                "请根据实际任务描述选择最匹配的角色，例如：\n"
-                "  - 收集域名信息 → researcher\n"
-                "  - 分析漏洞情报 → researcher",
-            "development":
-                "根据任务类型推断 Agent 角色：\n"
-                "编码开发、功能实现、系统集成类任务 → 应使用 developer\n"
-                "（专注开发实现，擅长编写代码和构建功能，注重质量）\n"
-                "请根据实际任务描述选择最匹配的角色。",
-        }
+        text = (
+            "role 定义子 agent 的职能角色，决定以什么身份执行任务。\n"
+            "根据任务描述判断：\n"
+            "  - 安全检测、漏洞扫描、凭证排查 → security_specialist\n"
+            "  - 命令执行、脚本运行、批量处理 → executor\n"
+            "  - 信息收集、技术研究、情报分析 → researcher\n"
+            "  - 编码开发、功能实现、系统构建 → developer\n"
+            "  - 测试验证、缺陷发现 → tester\n"
+            "  - 代码审查、质量检查 → code_reviewer\n"
+            "  - 数据处理、统计分析 → data_analyst\n"
+            "  - 任务协调、进度管理 → coordinator\n"
+        )
 
-        return guidance_map.get(task_type,
-            "根据任务描述推断 Agent 角色。\n"
-            "例如：执行命令类 → executor，分析调研类 → researcher，\n"
-            "安全检测类 → security_specialist，开发实现类 → developer。\n"
-            "请根据实际任务内容选择最匹配的角色。")
+        if task_type in ("security", "vulnerability_scan", "credential_detection"):
+            text += "安全类任务推荐 security_specialist。\n"
+        elif task_type in ("execution", "cli_execution"):
+            text += "执行类任务推荐 executor。\n"
+        elif task_type == "research":
+            text += "研究类任务推荐 researcher。\n"
+        elif task_type == "development":
+            text += "开发类任务推荐 developer。\n"
+
+        text += "输出：一个英文单词，不超过 30 字节。"
+        return text
 
     def generate_constraints_guidance(self, context: Dict) -> str:
-        """生成 constraints 推断指导（自然语言）"""
+        """生成 constraints 推断指导（自然语言，含字段定义+推理方法+字节限制）"""
         task_type = context.get('task_type', 'general')
 
-        guidance_map = {
-            "security":
-                "根据任务类型推断行为约束：\n"
-                "安全检测任务应考虑以下约束：\n"
-                "  - sandboxed_execution：安全检测应在沙箱环境执行\n"
-                "  - read_only：检测过程不应修改目标系统\n"
-                "  - no_production_write：不写入生产环境\n"
-                "请根据具体任务选择 0-3 条约束。",
-            "execution":
-                "根据任务类型推断行为约束：\n"
-                "执行类任务建议添加 require_approval 约束，\n"
-                "确保执行敏感操作前需要人工确认。\n"
-                "例如：删除文件 → require_approval。",
-            "data_analysis":
-                "根据任务类型推断行为约束：\n"
-                "数据分析任务建议添加 read_only 约束，\n"
-                "确保不修改原始数据。",
-        }
+        text = (
+            "constraints 定义子 agent 的行为边界——执行期间不能做什么。\n"
+            "根据任务描述判断：\n"
+            "  - 如果只查看不修改 → read_only\n"
+            "  - 如果需要在隔离环境执行、不影响生产 → sandboxed_execution\n"
+            "  - 如果敏感操作需要人工确认 → require_approval\n"
+            "  - 如果禁止写入生产环境 → no_production_write\n"
+            "  - 如果禁止网络访问（仅本地操作） → no_network_access\n"
+            "  - 如果禁止写入数据库 → no_database_write\n"
+            "可选多个值。\n"
+        )
 
-        return guidance_map.get(task_type,
-            "根据任务描述推断行为约束。\n"
-            "常见约束包括：\n"
-            "  - read_only：只读操作，不修改任何内容\n"
-            "  - sandboxed_execution：在隔离环境执行\n"
-            "  - require_approval：需要人工审批\n"
-            "  - no_production_write：不写入生产环境\n"
-            "请根据任务敏感度选择 0-3 条约束。")
+        if task_type in ("security", "vulnerability_scan"):
+            text += "安全检测类任务推荐 sandboxed_execution, read_only（沙箱执行，只读检测）。\n"
+        elif task_type == "execution":
+            text += "执行类任务推荐 require_approval（敏感操作需审批）。\n"
+        elif task_type == "data_analysis":
+            text += "数据分析类任务推荐 read_only（只读操作）。\n"
+
+        text += "输出：英文单词列表（逗号分隔），不超过 100 字节。"
+        return text
 
     def generate_output_format_guidance(self, context: Dict) -> str:
-        """生成 output_format 推断指导（自然语言）"""
+        """生成 output_format 推断指导（自然语言，含字段定义+推理方法+字节限制）"""
         task_type = context.get('task_type', 'general')
 
-        guidance_map = {
-            "security":
-                "根据任务类型推断输出格式：\n"
-                "安全检测报告类任务 → 推荐使用 markdown_report\n"
-                "（结构化报告，包含标题、表格、代码块，适合阅读和归档）\n"
-                "例如：漏洞扫描结果 → markdown_report\n"
-                "请根据实际输出需求选择合适的格式。",
-            "execution":
-                "根据任务类型推断输出格式：\n"
-                "命令行执行类任务 → 推荐使用 cli_output\n"
-                "（简洁的输出文本，适合终端直接查看）\n"
-                "例如：命令执行结果 → cli_output\n"
-                "请根据实际输出需求选择合适的格式。",
-            "data_analysis":
-                "根据任务类型推断输出格式：\n"
-                "数据分析类任务 → 推荐使用 table_format\n"
-                "（表格形式展示数据，适合对比分析和统计）\n"
-                "请根据实际输出需求选择合适的格式。",
-            "research":
-                "根据任务类型推断输出格式：\n"
-                "调研分析类任务 → 推荐使用 markdown_report\n"
-                "（结构化报告，包含引用、分析和总结）\n"
-                "请根据实际输出需求选择合适的格式。",
-        }
+        text = (
+            "output_format 定义子 agent 结果的呈现格式。\n"
+            "根据任务描述判断：\n"
+            "  - 如果结果需要结构化报告、包含标题和表格 → markdown_report\n"
+            "  - 如果结果需要程序解析、后续处理 → json_structured\n"
+            "  - 如果结果只需终端查看、简洁明了 → cli_output\n"
+            "  - 如果结果需要多行数据对比 → table_format\n"
+            "  - 如果结果介于 CLI 和 Markdown 之间 → structured_text\n"
+        )
 
-        return guidance_map.get(task_type,
-            "根据任务描述推断输出格式。\n"
-            "常见输出格式：\n"
-            "  - json_structured：结构化 JSON 数据\n"
-            "  - markdown_report：Markdown 格式报告\n"
-            "  - cli_output：命令行文本输出\n"
-            "  - table_format：表格形式\n"
-            "请根据任务输出需求选择最合适的格式。")
+        if task_type in ("security", "vulnerability_scan", "research"):
+            text += "安全检测和研究类任务推荐 markdown_report（结构化报告）。\n"
+        elif task_type in ("execution", "cli_execution"):
+            text += "执行类任务推荐 cli_output（命令行输出）。\n"
+        elif task_type == "data_analysis":
+            text += "数据分析类任务推荐 table_format（表格形式）。\n"
+
+        text += "输出：一个英文单词，不超过 30 字节。"
+        return text
 
     def generate_all_prompts(self, context: Dict) -> Dict:
         """生成所有字段的结构化补全提示词 + 自然语言指导"""

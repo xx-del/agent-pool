@@ -35,11 +35,11 @@ class TestGeneratorFields:
         assert "values" in fp
 
     def test_field_prompts_has_options(self):
-        """field_prompts 包含枚举选项"""
+        """field_prompts 包含自然语言指导"""
         from generator import Generator
         gen = Generator()
         config = gen.generate("测试任务")
         fp = json.loads(config["field_prompts"])
-        assert "options" in fp["personality"]
-        assert "recommended" in fp["personality"]
-        assert fp["personality"]["type"] == "enum"
+        assert "personality" in fp
+        assert isinstance(fp["personality"], str)
+        assert "thorough" in fp["personality"] or "concise" in fp["personality"]

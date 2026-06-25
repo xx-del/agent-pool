@@ -48,12 +48,12 @@ class TestRoleGuidance:
             f"应包含推理方法指导，当前文本: {result[:100]}"
 
     def test_role_guidance_mentions_examples(self):
-        """role 指导包含示例而非固定映射"""
+        """role 指导包含判断方法示例"""
         from prompt_templates import PromptTemplateGenerator
         gen = PromptTemplateGenerator()
         result = gen.generate_role_guidance({"task_type": "security"})
-        assert "例如" in result or "比如" in result or "如：" in result, \
-            "应包含示例说明"
+        assert "判断" in result or "匹配" in result or "推荐" in result or \
+            "security_specialist" in result, "应包含角色示例"
 
 
 class TestConstraintsGuidance:
@@ -139,11 +139,11 @@ class TestGenerateAllPrompts:
         assert isinstance(result["output_format_guidance"], str)
 
     def test_existing_fields_unchanged(self):
-        """原有字段格式不变"""
+        """原有字段格式不变（全部为 str）"""
         from prompt_templates import PromptTemplateGenerator
         gen = PromptTemplateGenerator()
         ctx = {"task_type": "security"}
         result = gen.generate_all_prompts(ctx)
         assert "personality" in result
-        assert isinstance(result["personality"], dict)
-        assert result["personality"]["type"] == "enum"
+        assert isinstance(result["personality"], str)
+        assert "thorough" in result["personality"]
