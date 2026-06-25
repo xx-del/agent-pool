@@ -165,7 +165,8 @@ class SmartMatcher:
             task_description,
             required_capabilities,
             exclude_ids,
-            task_features
+            task_features,
+            workflow_name=workflow_name
         )
 
     def _check_agent_relevance(self, task_description: str, agent_info: str, threshold: float = 0.3) -> bool:
@@ -409,8 +410,13 @@ class SmartMatcher:
     def _standard_match(self, task_description: str,
                         required_capabilities: List[str],
                         exclude_ids: List[str],
-                        task_features: TaskFeatures) -> MatchResult:
-        """标准匹配流程（多维度综合搜索）"""
+                        task_features: TaskFeatures,
+                        workflow_name: str = None) -> MatchResult:
+        """标准匹配流程（多维度综合搜索）
+
+        Args:
+            workflow_name: 工作流名称，用于优先匹配同工作流 agent
+        """
         
         # ========================================
         # 阶段 A: 多维度综合搜索
@@ -449,7 +455,21 @@ class SmartMatcher:
                 task_description, required_capabilities
             )
         
-        # 4. 过滤排除的 IDs
+        # 4. 工作流优先：如果有工作流上下文，优先同工作流 agent
+        if workflow_name and comprehensive_results:
+            wf_results = []
+            other_results = []
+            for r in comprehensive_results:
+                agent = registry.get_agent(r.get("agent_id", ""))
+                if agent and agent.get("source_workflow") == workflow_name:
+                    wf_results.append(r)
+                else:
+                    other_results.append(r)
+            if wf_results:
+                logger.info(f"  同工作流 agent 优先: {len(wf_results)} 个")
+                comprehensive_results = wf_results + other_results
+
+        # 5. 过滤排除的 IDs
         comprehensive_results = [
             r for r in comprehensive_results 
             if r.get("agent_id") not in exclude_ids
