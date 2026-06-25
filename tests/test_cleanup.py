@@ -22,7 +22,8 @@ class TestRegistryFilter:
         from database import db_transaction
 
         test_id = _unique_id("tq")
-        with db_transaction() as c:
+        with db_transaction() as conn:
+            c = conn.cursor()
             c.execute("""
                 INSERT INTO agents (id, name, role, status, created_at)
                 VALUES (?, '测试Agent', 'executor', 'active', datetime('now'))
@@ -32,7 +33,8 @@ class TestRegistryFilter:
         ids = [r["id"] for r in results]
         assert test_id in ids, "新建 Agent 应能被 query() 查到"
 
-        with db_transaction() as c:
+        with db_transaction() as conn:
+            c = conn.cursor()
             c.execute("UPDATE agents SET status='stale' WHERE id=?", (test_id,))
 
         results = registry.query()
@@ -43,7 +45,8 @@ class TestRegistryFilter:
         ids = [r["id"] for r in results]
         assert test_id in ids
 
-        with db_transaction() as c:
+        with db_transaction() as conn:
+            c = conn.cursor()
             c.execute("DELETE FROM agents WHERE id=?", (test_id,))
 
     def test_get_agent_returns_any_status(self):
@@ -52,7 +55,8 @@ class TestRegistryFilter:
         from database import db_transaction
 
         test_id = _unique_id("tg")
-        with db_transaction() as c:
+        with db_transaction() as conn:
+            c = conn.cursor()
             c.execute("""
                 INSERT INTO agents (id, name, role, status, created_at)
                 VALUES (?, '测试Agent', 'executor', 'stale', datetime('now'))
@@ -62,7 +66,8 @@ class TestRegistryFilter:
         assert result is not None
         assert result["status"] == "stale"
 
-        with db_transaction() as c:
+        with db_transaction() as conn:
+            c = conn.cursor()
             c.execute("DELETE FROM agents WHERE id=?", (test_id,))
 
     def test_specialist_check_filters_active(self):
@@ -71,7 +76,8 @@ class TestRegistryFilter:
         from database import db_transaction
 
         test_id = _unique_id("ts")
-        with db_transaction() as c:
+        with db_transaction() as conn:
+            c = conn.cursor()
             c.execute("""
                 INSERT INTO agents (id, name, role, status, is_specialist,
                     specialization_domain, total_tasks, success_rate, created_at)
@@ -83,5 +89,74 @@ class TestRegistryFilter:
         result = matcher.match("testing task")
         assert result.agent_id != test_id, "匹配不应选中 stale 专家"
 
-        with db_transaction() as c:
+        with db_transaction() as conn:
+            c = conn.cursor()
+            c.execute("DELETE FROM agents WHERE id=?", (test_id,))
+
+
+class TestCleanup:
+    """Task 2: cleanup CLI 命令"""
+
+    def test_cleanup_report_returns_counts(self):
+        """cleanup(mode='report') 返回统计"""
+        from orchestrator import Orchestrator
+        orch = Orchestrator(mode="plan")
+        result = orch.cleanup(mode="report")
+        assert "markable" in result
+        assert "stale_count" in result
+        assert "used" in result
+        assert result["markable"] > 0
+
+    def test_cleanup_marks_dead_agents(self):
+        """cleanup(mode='mark') 标记死 Agent 为 stale"""
+        from orchestrator import Orchestrator
+        from database import db_transaction
+
+        test_id = _unique_id("td")
+        with db_transaction() as conn:
+            c = conn.cursor()
+            c.execute("""
+                INSERT INTO agents (id, name, role, status, total_tasks, is_specialist, created_at)
+                VALUES (?, '死Agent', 'executor', 'active', 0, 0, datetime('now'))
+            """, (test_id,))
+
+        orch = Orchestrator(mode="plan")
+        result = orch.cleanup(mode="mark")
+
+        assert result["marked_stale"] >= 1
+
+        with db_transaction() as conn:
+            c = conn.cursor()
+            c.execute("SELECT status FROM agents WHERE id=?", (test_id,))
+            row = c.fetchone()
+        assert row[0] == "stale"
+
+        with db_transaction() as conn:
+            c = conn.cursor()
+            c.execute("DELETE FROM agents WHERE id=?", (test_id,))
+
+    def test_cleanup_preserves_specialists(self):
+        """cleanup 不标记专家 Agent"""
+        from orchestrator import Orchestrator
+        from database import db_transaction
+
+        test_id = _unique_id("tp")
+        with db_transaction() as conn:
+            c = conn.cursor()
+            c.execute("""
+                INSERT INTO agents (id, name, role, status, total_tasks, is_specialist, created_at)
+                VALUES (?, '专家', 'executor', 'active', 0, 1, datetime('now'))
+            """, (test_id,))
+
+        orch = Orchestrator(mode="plan")
+        result = orch.cleanup(mode="mark")
+
+        with db_transaction() as conn:
+            c = conn.cursor()
+            c.execute("SELECT status FROM agents WHERE id=?", (test_id,))
+            row = c.fetchone()
+        assert row[0] == "active", "专家不应被标记"
+
+        with db_transaction() as conn:
+            c = conn.cursor()
             c.execute("DELETE FROM agents WHERE id=?", (test_id,))

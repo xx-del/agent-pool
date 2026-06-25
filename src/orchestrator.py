@@ -626,6 +626,57 @@ class Orchestrator:
         ))
     
     # ============================================================
+    # Agent 池清理
+    # ============================================================
+
+    def cleanup(self, mode: str = "report", batch_size: int = 500) -> Dict:
+        """清理死 Agent
+
+        Args:
+            mode: report(仅报告) | mark(标记stale) | purge(物理删除)
+            batch_size: 每批处理数量
+
+        Returns:
+            清理统计
+        """
+        from database import db_transaction
+
+        stats = {"mode": mode, "marked_stale": 0, "purged": 0, "errors": []}
+
+        if mode == "report":
+            with db_transaction() as conn:
+                c = conn.cursor()
+                c.execute("SELECT COUNT(*) as cnt FROM agents WHERE total_tasks=0 AND is_specialist=0 AND status='active'")
+                stats["markable"] = c.fetchone()[0]
+                c.execute("SELECT COUNT(*) as cnt FROM agents WHERE status='stale'")
+                stats["stale_count"] = c.fetchone()[0]
+                c.execute("SELECT COUNT(*) as cnt FROM agents WHERE total_tasks>0")
+                stats["used"] = c.fetchone()[0]
+            return stats
+
+        if mode == "mark":
+            with db_transaction() as conn:
+                c = conn.cursor()
+                c.execute("""
+                    UPDATE agents SET status='stale', updated_at=datetime('now')
+                    WHERE total_tasks=0 AND is_specialist=0 AND status='active'
+                    LIMIT ?
+                """, (batch_size,))
+                stats["marked_stale"] = c.rowcount
+            return stats
+
+        if mode == "purge":
+            with db_transaction() as conn:
+                c = conn.cursor()
+                c.execute("DELETE FROM vectors WHERE agent_id IN (SELECT id FROM agents WHERE status='stale')")
+                stats["vectors_purged"] = c.rowcount
+                c.execute("DELETE FROM agents WHERE status='stale' LIMIT ?", (batch_size,))
+                stats["purged"] = c.rowcount
+            return stats
+
+        return stats
+
+    # ============================================================
     # Handoff 接力传递
     # ============================================================
     
