@@ -402,12 +402,15 @@ class Orchestrator:
 
                 result["field_prompts"] = field_prompts
                 result["field_completion_instruction"] = (
-                    "请阅读 field_prompts 中的提示，根据当前任务上下文推导缺失字段的值。\n"
-                    "然后在执行任务时，让子 Agent 先输出补全结果（JSON 格式）：\n"
-                    "[FIELD_COMPLETION]\n"
-                    "{\"personality\": \"xxx\", \"style\": \"xxx\", \"values\": \"xxx\"}\n"
-                    "[/FIELD_COMPLETION]\n"
-                    "最后调用 agent-pool 的 feedback 命令持久化字段值。"
+                    "未匹配到现有 Agent，需要主 Agent 根据当前任务生成新 Agent 配置。\n"
+                    "请阅读 field_prompts 中的自然语言指导，结合当前任务上下文推断字段值。\n"
+                    "推断完成后，使用以下命令将配置更新入库：\n"
+                    "  python3 ~/.hermes/skills/openclaw-imports/agent-pool/bin/agent-pool "
+                    "feedback --agent-id '{agent_id}' "
+                    "--result '{\"fields\": {\"personality\": \"xxx\", \"style\": \"xxx\", "
+                    "\"values\": [\"xxx\"], \"role_desc\": \"xxx\", "
+                    "\"behavior_constraints\": [\"xxx\"], \"output_format\": \"xxx\"}}'\n"
+                    "然后执行 delegate_task 开始调用。"
                 )
                 # 添加缺失字段到feedback_payload
                 result["feedback_payload"]["fields_to_complete"] = missing_fields
