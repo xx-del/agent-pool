@@ -239,7 +239,7 @@ SPECIALIST_MAX_COUNT = 50             # 最大专家数量
 # Evolver 配置
 # ============================================================
 EVOLVER_OPTIMIZATION_THRESHOLD = 0.6   # 性能分数阈值
-EVOLVER_MIN_TASKS_FOR_ANALYSIS = 10    # 最小任务数
+EVOLVER_MIN_TASKS_FOR_ANALYSIS = 3     # 最小任务数
 EVOLVER_SUCCESS_RATE_DROP = 0.15       # 成功率下降阈值
 EVOLVER_MAX_HISTORY = 20               # 最大优化历史数
 

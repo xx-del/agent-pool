@@ -796,9 +796,9 @@ class Evolver:
         if total_tasks < self.min_tasks:
             return False
         
-        # 条件 2: 任务数是阈值的整数倍
-        if total_tasks % self.min_tasks != 0:
-            return False
+        # 条件 2: 任务数达到阈值（移除取模限制）
+        # 原限制 'total_tasks % min_tasks != 0' 已被移除
+        # 原因：该限制要求任务数正好是阈值的整数倍，对实际使用场景不合理
         
         # 条件 3: 成功率下降
         if len(tasks) >= 10:
