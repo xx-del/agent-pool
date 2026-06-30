@@ -126,3 +126,53 @@ class TestGrayZoneCandidates:
         # 其他策略不应携带 candidates（或默认为空）
         elif result.strategy in ("reuse", "reuse_specialist"):
             assert len(result.candidates) == 0
+
+
+class TestOrchestratorArbitration:
+    """Task 4: orchestrator 支持 agent_id 参数 + arbitration 字段"""
+
+    def test_execute_with_nonexistent_agent_id(self):
+        """指定不存在的 agent_id 返回错误"""
+        from orchestrator import Orchestrator
+
+        orch = Orchestrator(mode="plan")
+        result = orch.execute("测试任务", agent_id="nonexistent-agent")
+
+        assert "error" in result
+        assert "不存在" in result["error"]
+
+    def test_execute_with_existing_agent_id(self):
+        """指定存在的 agent_id 跳过匹配直接使用"""
+        from orchestrator import Orchestrator
+        import sys
+        from pathlib import Path
+
+        # 从数据库直接读一个存在的 Agent ID
+        sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+        from database import db_cursor
+
+        with db_cursor() as c:
+            c.execute("SELECT id FROM agents WHERE status='active' LIMIT 1")
+            row = c.fetchone()
+        if row:
+            agent_id = row["id"]
+            orch = Orchestrator(mode="plan")
+            result = orch.execute("测试任务", agent_id=agent_id)
+
+            assert result.get("success") == True
+            assert result.get("agent_id") == agent_id
+            assert result.get("strategy") == "arbitrate_selected"
+
+    def test_arbitration_field_present_on_borrow(self):
+        """borrow 策略时结果包含 arbitration 字段"""
+        from orchestrator import Orchestrator
+
+        orch = Orchestrator(mode="plan")
+        result = orch.execute("简单测试任务终端命令")
+
+        if result.get("strategy") == "borrow":
+            assert "arbitration" in result
+            assert result["arbitration"]["available"] == True
+            assert len(result["arbitration"]["candidates"]) > 0
+        # else: 不在灰色地带，仲裁字段应为 None
+        # 注意：非 borrow 策略也可能有 arbitration=None

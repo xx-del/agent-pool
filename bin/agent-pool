@@ -305,6 +305,15 @@ def cmd_complete_task(args):
     print(json.dumps(result, indent=2))
 
 
+def cmd_cleanup(args):
+    """清理死 Agent"""
+    import json
+    from orchestrator import Orchestrator
+    orch = Orchestrator(mode='plan')
+    result = orch.cleanup(mode=args.mode)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
 def _build_feature_instructions(plan: dict, auto_handoff: bool, auto_feedback: bool) -> list:
     """构建特性执行指令"""
     instructions = []
@@ -494,6 +503,11 @@ def main():
     complete_parser.add_argument("--status", required=True, choices=["success", "failed"], help="任务状态")
     complete_parser.add_argument("--duration", type=float, help="执行时长(秒)")
     complete_parser.add_argument("--error", help="错误信息")
+
+    # cleanup
+    cleanup_parser = subparsers.add_parser("cleanup", help="清理死 Agent")
+    cleanup_parser.add_argument("--mode", choices=["report", "mark", "purge"], default="report",
+                               help="report=仅报告, mark=标记stale, purge=物理删除")
     
     args = parser.parse_args()
     
@@ -512,7 +526,8 @@ def main():
         "feedback": cmd_feedback,
         "execute-full": cmd_execute_full,
         "execute-batch": cmd_execute_batch,
-        "complete-task": cmd_complete_task
+        "complete-task": cmd_complete_task,
+        "cleanup": cmd_cleanup
     }
     
     if args.command in commands:
