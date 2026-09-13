@@ -466,12 +466,16 @@ class Orchestrator:
         
         # 为每个任务匹配 Agent
         task_params = []
-        for task in tasks:
+        plans = []
+        for idx, task in enumerate(tasks):
             # 匹配 Agent
             match_result = matcher.match(
                 task["description"],
                 task.get("capabilities")
             )
+            
+            # 记录匹配策略（分支前统一赋值，避免分支内未定义）
+            strategy = match_result.strategy
             
             # 获取/创建 Agent
             if match_result.strategy == "reuse":
@@ -519,11 +523,25 @@ class Orchestrator:
                 },
                 "agent_config": agent_config
             })
+            
+            # 生成 task_id 并记录任务开始（tasks 记账）
+            task_id = f"task-{int(time.time() * 1000)}-{idx}"
+            self._record_task_start(task_id, agent_id, task["description"], strategy)
+            
+            # 收集 plans 映射（供 feedback 回路按 task_id 记账）
+            plans.append({
+                "task_id": task_id,
+                "agent_id": agent_id,
+                "strategy": strategy,
+                "description": task["description"],
+            })
         
         # 执行
         if parallel and len(task_params) > 1:
             # 并行执行
-            return self.hermes.spawn_subagents_parallel(task_params)
+            result = self.hermes.spawn_subagents_parallel(task_params)
+            result["plans"] = plans
+            return result
         else:
             # 串行执行
             results = []
@@ -538,7 +556,8 @@ class Orchestrator:
             return {
                 "type": "execution_plan",
                 "parallel": False,
-                "plans": results
+                "plans": results,
+                "task_plans": plans
             }
     
     def set_delegate_task_fn(self, fn):
