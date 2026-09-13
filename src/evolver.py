@@ -491,12 +491,26 @@ class Evolver:
         rec_type = recommendation["type"]
         
         if rec_type == "description":
-            # 更新描述
+            # 更新描述 -> 改为写入 preferences.known_issues，避免污染 description 文本
             agent = registry.get_agent(analysis.agent_id)
-            old_desc = agent.get("description", "")
-            # 简单策略：添加失败模式警告
-            if analysis.failure_patterns:
-                changes["description"] = f"{old_desc}\n注意：已知问题 - {', '.join(analysis.failure_patterns[:2])}"
+            old_prefs = agent.get("preferences")
+            if isinstance(old_prefs, str):
+                try:
+                    new_prefs = json.loads(old_prefs) if old_prefs else {}
+                except (json.JSONDecodeError, TypeError):
+                    new_prefs = {}
+            elif isinstance(old_prefs, dict):
+                new_prefs = dict(old_prefs)
+            else:
+                new_prefs = {}
+            known_issues = new_prefs.get("known_issues", [])
+            if not isinstance(known_issues, list):
+                known_issues = []
+            for pattern in analysis.failure_patterns[:3]:
+                if pattern not in known_issues:
+                    known_issues.append(pattern)
+            new_prefs["known_issues"] = known_issues
+            changes["preferences"] = new_prefs
         
         elif rec_type == "keywords":
             # 添加关键词
@@ -553,6 +567,14 @@ class Evolver:
             agent = registry.get_agent(agent_id)
             if agent is None:
                 return False
+
+            # 应用变更前快照（供真回滚使用；status 缺省为 active，空列表/空串原样保留）
+            before_changes = {}
+            for key in optimization.changes:
+                if key in ["status", "description", "keywords", "capabilities", "preferences"]:
+                    value = agent.get(key)
+                    before_changes[key] = value if value is not None else ("active" if key == "status" else None)
+            before_score = float(agent.get("success_rate", 0.0) or 0.0)
             
             # 应用变更
             for key, value in optimization.changes.items():
@@ -580,8 +602,11 @@ class Evolver:
                 )
                 print(f"  [✓] 向量已更新")
             
-            # 记录优化历史
+            # 记录优化历史与谱系（含变更前快照）
             self._record_optimization(agent_id, optimization)
+            self._record_lineage(agent_id, optimization, source="auto",
+                                 before_changes=before_changes,
+                                 before_score=before_score)
             
             print(f"  [✓] 优化已应用")
             return True
@@ -616,7 +641,8 @@ class Evolver:
     # ============================================================
     
     def _record_lineage(self, agent_id: str, optimization: Optimization, 
-                        source: str = "auto", related_experiences: List[str] = None) -> str:
+                        source: str = "auto", related_experiences: List[str] = None,
+                        before_changes: Dict = None, before_score: float = 0.0) -> str:
         """记录优化谱系"""
         if not EVOLVER_LINEAGE_ENABLED:
             return ""
@@ -625,19 +651,31 @@ class Evolver:
         import uuid
         optimization_id = f"opt-{uuid.uuid4().hex[:8]}"
         
-        # 记录谱系
+        # 记录谱系（含变更前快照，供真回滚与 before_score 验证使用）
         execute_insert(
             """INSERT INTO optimization_lineage 
-               (agent_id, optimization_id, source, related_experiences, 
+               (agent_id, optimization_id, source, related_experiences,
+                before_changes, before_score,
                 effect_verified, rollback_available, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (agent_id, optimization_id, source, 
-             json.dumps(related_experiences or []), 0, 1, 
+             json.dumps(related_experiences or []),
+             json.dumps(before_changes or {}), before_score,
+             0, 1, 
              datetime.now().isoformat())
         )
         
         print(f"  [✓] 谱系记录: {optimization_id}")
         return optimization_id
+
+    def _query_lineage(self, agent_id: str) -> List[Dict]:
+        """查询 Agent 可回滚的优化谱系记录（新→旧）"""
+        return execute_query(
+            "SELECT * FROM optimization_lineage "
+            "WHERE agent_id = ? AND rollback_available = 1 "
+            "ORDER BY created_at DESC",
+            (agent_id,)
+        )
 
     def _verify_optimization_effect(self, agent_id: str, 
                                      optimization_id: str,
@@ -661,15 +699,8 @@ class Evolver:
         # 计算优化后的性能
         recent_score = self._calculate_performance_score(stats, tasks)
         
-        # 获取优化前的分数（从 memory）
-        memory = self._get_memory(agent_id)
-        history = memory.get("optimization_history", [])
-        
-        if not history:
-            return {"verified": False, "reason": "无优化前数据"}
-        
-        last_opt = history[-1]
-        old_score = last_opt.get("confidence", 0.5)
+        # 获取优化前的分数：从谱系记录的 before_score（而非 confidence）
+        old_score = float(rows[0].get("before_score") or 0.0)
         
         # 判断效果
         improvement = recent_score - old_score
@@ -695,7 +726,7 @@ class Evolver:
         return result
 
     def _rollback_optimization(self, agent_id: str, optimization_id: str) -> bool:
-        """回滚优化"""
+        """回滚优化：按 before_changes 快照还原 agents 表，并同步向量"""
         # 获取优化记录
         rows = execute_query(
             "SELECT * FROM optimization_lineage WHERE optimization_id = ?",
@@ -709,6 +740,39 @@ class Evolver:
         if row["rollback_available"] != 1:
             print(f"  [!] 回滚失败: 不可回滚")
             return False
+        # 解析变更前快照（旧记录无快照时为空，仅置位）
+        try:
+            before_changes = json.loads(row.get("before_changes") or "{}")
+        except (json.JSONDecodeError, TypeError):
+            before_changes = {}
+        
+        # 逐字段还原 agents 表（与 apply_optimization 的写分支镜像）
+        now = datetime.now().isoformat()
+        for key, value in before_changes.items():
+            if key == "status":
+                execute_update(
+                    "UPDATE agents SET status = ?, updated_at = ? WHERE id = ?",
+                    (value, now, agent_id)
+                )
+            elif key in ["description", "keywords", "capabilities", "preferences"]:
+                execute_update(
+                    f"UPDATE agents SET {key} = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(value) if isinstance(value, (list, dict)) else value,
+                     now, agent_id)
+                )
+        
+        # 若涉及描述/能力/关键词变更，还原向量
+        if any(k in before_changes for k in ["description", "capabilities", "keywords"]):
+            agent = registry.get_agent(agent_id)
+            if agent:
+                vector_store.add_vector(
+                    agent_id=agent_id,
+                    name=agent["name"],
+                    description=agent["description"],
+                    capabilities=agent.get("capabilities", []),
+                    keywords=agent.get("keywords", [])
+                )
+                print(f"  [✓] 向量已还原")
         
         # 标记为已回滚
         execute_update(

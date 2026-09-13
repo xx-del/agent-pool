@@ -57,13 +57,18 @@ def init_db() -> None:
             )
         """)
 
-        # 创建 vectors 表
+        # 创建 vectors 表（对齐 scripts/init_db.py 权威结构，vector_store 写入依赖这些列）
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS vectors (
                 agent_id TEXT PRIMARY KEY,
+                name TEXT,
+                description TEXT,
                 description_embedding BLOB,
+                capabilities TEXT,
                 capabilities_embedding BLOB,
-                keywords_embedding BLOB,
+                keywords TEXT,
+                stats TEXT,
+                history TEXT,
                 role TEXT,
                 role_embedding BLOB,
                 personality TEXT,
@@ -76,18 +81,21 @@ def init_db() -> None:
                 expertise_score REAL DEFAULT 0.0,
                 identity_embedding BLOB,
                 experience_embedding BLOB,
+                created_at TEXT,
                 updated_at TEXT
             )
         """)
 
-        # 创建 memory 表
+        # 创建 memory 表（列式结构：每个 agent 一行，JSON 列表/对象存列内）
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS memory (
-                agent_id TEXT,
-                key TEXT,
-                value TEXT,
+                agent_id TEXT PRIMARY KEY,
+                version TEXT DEFAULT '1',
+                learnings TEXT DEFAULT '[]',
+                preferences TEXT DEFAULT '{}',
+                optimization_history TEXT DEFAULT '[]',
                 created_at TEXT,
-                PRIMARY KEY (agent_id, key)
+                updated_at TEXT
             )
         """)
 
@@ -121,7 +129,7 @@ def init_db() -> None:
         # 创建 embedding_cache 表
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS embedding_cache (
-                text_hash TEXT PRIMARY KEY,
+                cache_key TEXT PRIMARY KEY,
                 embedding BLOB,
                 created_at TEXT
             )
@@ -140,10 +148,22 @@ def init_db() -> None:
             )
         """)
 
+        # 创建 registry_meta 表（注册表统计）
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS registry_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            )
+        """)
+
         # 创建索引
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_agents_status ON agents(status)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_agents_role ON agents(role)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_agents_is_specialist ON agents(is_specialist)")
+
+        # 迁移辅助：补齐新库/旧库缺失的列
+        ensure_memory_columns(conn)
+        ensure_lineage_columns(conn)
 
 
 def get_db_connection() -> sqlite3.Connection:
@@ -242,18 +262,34 @@ def execute_insert(sql: str, params: tuple | dict = ()) -> int:
 def execute_update(sql: str, params: tuple | dict = ()) -> int:
     """
     执行更新并返回影响行数
-    
+
     Args:
         sql: SQL 语句
         params: 参数元组
-    
+
     Returns:
         int: 影响的行数
     """
     with db_transaction() as conn:
         cursor = conn.cursor()
         cursor.execute(sql, params)
-        return cursor.rowcount
+        rowcount = cursor.rowcount
+
+        # memory 表行不存在时自动补行后重试 UPDATE
+        # 原因：memory 行本应随 agent 创建，但历史版本无任何 INSERT 路径，
+        # 直接 UPDATE 会静默 0 行导致 learnings/preferences/optimization_history 丢写。
+        # 仅对 memory 表生效，避免影响 agents/tasks 等其他表的 UPDATE 语义。
+        if rowcount == 0 and sql.strip().upper().startswith("UPDATE MEMORY"):
+            agent_id = params["agent_id"] if isinstance(params, dict) else (params[-1] if params else None)
+            if agent_id is not None:
+                cursor.execute(
+                    "INSERT INTO memory (agent_id) VALUES (?) ON CONFLICT(agent_id) DO NOTHING",
+                    (agent_id,),
+                )
+                cursor.execute(sql, params)
+                rowcount = cursor.rowcount
+
+        return rowcount
 
 
 def execute_batch(sql: str, params_list: list) -> int:
@@ -274,6 +310,37 @@ def execute_batch(sql: str, params_list: list) -> int:
             cursor.execute(sql, params)
             total += cursor.rowcount
         return total
+
+
+def ensure_memory_columns(conn) -> None:
+    """补齐 memory 表列式结构所需的列，并把旧 key-value 行迁移到新列
+
+    旧式 memory 表结构为 (agent_id, key, value, created_at)，
+    迁移时把 learnings/preferences/optimization_history 三条 key 行
+    写入对应的新列，保留各自默认值。
+    """
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(memory)").fetchall()]
+    for name, default in (("learnings", "'[]'"), ("preferences", "'{}'"),
+                          ("optimization_history", "'[]'"), ("updated_at", "''")):
+        if name not in cols:
+            conn.execute(f"ALTER TABLE memory ADD COLUMN {name} TEXT DEFAULT {default}")
+    if "key" in cols:
+        rows = conn.execute(
+            "SELECT agent_id, key, value FROM memory WHERE key IN "
+            "('learnings','preferences','optimization_history')"
+        ).fetchall()
+        for agent_id, key, value in rows:
+            conn.execute(f"UPDATE memory SET {key} = ? WHERE agent_id = ?", (value, agent_id))
+    conn.commit()
+
+
+def ensure_lineage_columns(conn) -> None:
+    """补齐 optimization_lineage 表用于真回滚与 before_score 验证的列"""
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(optimization_lineage)").fetchall()]
+    for name, default in (("before_changes", "'{}'"), ("before_score", "0.0")):
+        if name not in cols:
+            conn.execute(f"ALTER TABLE optimization_lineage ADD COLUMN {name} TEXT DEFAULT {default}")
+    conn.commit()
 
 
 if __name__ == "__main__":

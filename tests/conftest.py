@@ -1,27 +1,20 @@
-#!/usr/bin/env python3
-"""
-Agent Pool - 测试配置
-
-提供测试数据库初始化和清理。
-"""
-
 import sys
-import tempfile
-import os
 from pathlib import Path
 
-# 添加 src 到路径
-src_path = str(Path(__file__).parent.parent / "src")
-sys.path.insert(0, src_path)
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
+import config
+import database
 
 
-def pytest_configure(config):
-    """pytest 配置钩子 - 在测试收集前运行"""
-    import database
-
-    # 初始化数据库表
+@pytest.fixture()
+def tmp_db(tmp_path, monkeypatch):
+    db_path = tmp_path / "test.db"
+    monkeypatch.setattr(config, "DB_PATH", db_path)
+    monkeypatch.setattr(database, "DB_PATH", db_path)
+    monkeypatch.setattr(config, "POOL_DIR", tmp_path)
+    monkeypatch.setattr(database, "POOL_DIR", tmp_path)
     database.init_db()
-
-
-# 不使用 fixture 来避免干扰 module-level 代码
-# tests/ 中的测试是脚本式测试，在 import 时就会执行数据库操作
+    return db_path
