@@ -233,14 +233,20 @@ class Evolver:
         if rows:
             row = rows[0]
             # stats 表返回的是字典
+            def _safe_load(raw, default):
+                try:
+                    return json.loads(raw) if raw else default
+                except (json.JSONDecodeError, TypeError):
+                    return default
+
             return {
                 "total_tasks": row.get("total_tasks", 0),
                 "success_tasks": row.get("success_tasks", 0),
                 "failed_tasks": row.get("failed_tasks", 0),
                 "success_rate": row.get("success_rate", 0.0),
                 "avg_duration_seconds": row.get("avg_duration_seconds", 0.0),
-                "capability_scores": json.loads(row.get("capability_scores", "{}") or "{}"),
-                "recent_tasks": json.loads(row.get("recent_tasks", "[]") or "[]")
+                "capability_scores": _safe_load(row.get("capability_scores", "{}"), {}),
+                "recent_tasks": _safe_load(row.get("recent_tasks", "[]"), [])
             }
         # 如果 stats 表没有数据，从 agents 表获取
         agent = registry.get_agent(agent_id)
@@ -297,11 +303,17 @@ class Evolver:
             learnings = row.get("learnings", "[]")
             preferences = row.get("preferences", "{}")
             history = row.get("optimization_history", "[]")
-            
+
+            def _safe_load(raw, default):
+                try:
+                    return json.loads(raw) if raw else default
+                except (json.JSONDecodeError, TypeError):
+                    return default
+
             return {
-                "learnings": json.loads(learnings) if learnings else [],
-                "preferences": json.loads(preferences) if preferences else {},
-                "optimization_history": json.loads(history) if history else []
+                "learnings": _safe_load(learnings, []),
+                "preferences": _safe_load(preferences, {}),
+                "optimization_history": _safe_load(history, [])
             }
         return {"learnings": [], "preferences": {}, "optimization_history": []}
     
@@ -700,7 +712,11 @@ class Evolver:
         recent_score = self._calculate_performance_score(stats, tasks)
         
         # 获取优化前的分数：从谱系记录的 before_score（而非 confidence）
-        old_score = float(rows[0].get("before_score") or 0.0)
+        row = rows[0]
+        # 旧记录（无 before_changes 快照）拿不到可靠基线，跳过验证，避免 0.0 基线误判 improved
+        if not (row.get("before_changes") or "").strip() or (row.get("before_changes") or "{}") == "{}":
+            return {"verified": False, "reason": "旧记录无 before_changes/before_score 快照，跳过验证"}
+        old_score = float(row.get("before_score") or 0.0)
         
         # 判断效果
         improvement = recent_score - old_score

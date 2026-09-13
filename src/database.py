@@ -315,22 +315,43 @@ def execute_batch(sql: str, params_list: list) -> int:
 def ensure_memory_columns(conn) -> None:
     """补齐 memory 表列式结构所需的列，并把旧 key-value 行迁移到新列
 
-    旧式 memory 表结构为 (agent_id, key, value, created_at)，
-    迁移时把 learnings/preferences/optimization_history 三条 key 行
-    写入对应的新列，保留各自默认值。
+    旧式 memory 表结构为 (agent_id, key, value, created_at)，复合主键
+    PRIMARY KEY (agent_id, key)。仅 ALTER ADD COLUMN 无法消除复合主键，
+    execute_update 兜底 INSERT ... ON CONFLICT(agent_id) 会因 agent_id 非唯一
+    键而失效，导致 memory 写入永远失败。因此检测到 'key' 列时重建表迁移：
+    把 learnings/preferences/optimization_history 三条 key 行写入对应新列。
+    列式（无 key 列）的库只需按缺列补 ALTER。
     """
-    cols = [r[1] for r in conn.execute("PRAGMA table_info(memory)").fetchall()]
-    for name, default in (("learnings", "'[]'"), ("preferences", "'{}'"),
-                          ("optimization_history", "'[]'"), ("updated_at", "''")):
-        if name not in cols:
-            conn.execute(f"ALTER TABLE memory ADD COLUMN {name} TEXT DEFAULT {default}")
+    rows = conn.execute("PRAGMA table_info(memory)").fetchall()
+    cols = [r[1] for r in rows]
     if "key" in cols:
-        rows = conn.execute(
+        old = conn.execute(
             "SELECT agent_id, key, value FROM memory WHERE key IN "
             "('learnings','preferences','optimization_history')"
         ).fetchall()
-        for agent_id, key, value in rows:
-            conn.execute(f"UPDATE memory SET {key} = ? WHERE agent_id = ?", (value, agent_id))
+        conn.execute("DROP TABLE memory")
+        conn.execute("""
+            CREATE TABLE memory (
+                agent_id TEXT PRIMARY KEY,
+                version TEXT DEFAULT '1',
+                learnings TEXT DEFAULT '[]',
+                preferences TEXT DEFAULT '{}',
+                optimization_history TEXT DEFAULT '[]',
+                created_at TEXT,
+                updated_at TEXT
+            )
+        """)
+        for agent_id, key, value in old:
+            conn.execute(
+                "INSERT OR IGNORE INTO memory (agent_id) VALUES (?)", (agent_id,))
+            conn.execute(
+                f"UPDATE memory SET {key} = ? WHERE agent_id = ?", (value, agent_id))
+    else:
+        for name, default in (("learnings", "'[]'"), ("preferences", "'{}'"),
+                              ("optimization_history", "'[]'"), ("updated_at", "''")):
+            all_cols = [r[1] for r in conn.execute("PRAGMA table_info(memory)").fetchall()]
+            if name not in all_cols:
+                conn.execute(f"ALTER TABLE memory ADD COLUMN {name} TEXT DEFAULT {default}")
     conn.commit()
 
 
