@@ -4,7 +4,6 @@ Agent Pool - Orchestrator 模块
 
 Agent 编排器，支持：
 - plan/execute 双模式执行
-- handoff 接力传递机制
 - 并行任务执行
 - 自动优化（Evolver）
 """
@@ -26,7 +25,6 @@ from vector_store import vector_store
 from database import execute_insert, execute_update, db_cursor
 from error_classifier import classify_error
 from hermes_client import hermes_client, HermesClient
-from handoff import HandoffDetector, HandoffHandler, HandoffRequest, MAX_HANDOFF_DEPTH
 from evolver import evolver
 from field_completer import field_completer
 
@@ -38,11 +36,6 @@ class Orchestrator:
     支持两种执行模式：
     - plan: 返回执行计划（供主 agent 使用 delegate_task 执行）
     - execute: 直接执行（需要注入 delegate_task 函数）
-    
-    支持 handoff 接力传递：
-    - 子 agent 发现需要并行任务时返回 handoff 标记
-    - agent-pool 检测后自动并行执行
-    - 创建接力子 agent 完成最终目标
     
     支持自动优化：
     - 任务完成后检测是否需要优化
@@ -62,7 +55,6 @@ class Orchestrator:
         self.max_concurrent = MAX_CONCURRENT_AGENTS
         self.default_timeout = DEFAULT_TIMEOUT
         self.hermes = HermesClient(mode=mode)
-        self.handoff_detector = HandoffDetector(max_depth=MAX_HANDOFF_DEPTH)
         self._mode_degraded = False  # 记录是否降级
         
         # 检查 execute 模式是否可用
@@ -78,10 +70,8 @@ class Orchestrator:
                 context: Dict = None,
                 max_iterations: int = 50,
                 agent_id: str = None,
-                _handoff_depth: int = 0,
                 source_workflow: str = None,
                 constraints: List[str] = None,
-                enable_handoff: bool = False,
                 output_requirements: str = None) -> Dict[str, Any]:
         """
         执行任务（主入口）
@@ -94,11 +84,9 @@ class Orchestrator:
             context: 执行上下文
             max_iterations: 最大迭代次数
             agent_id: 指定 Agent ID（跳过匹配，直接使用）
-            _handoff_depth: 内部使用，接力深度
+            output_requirements: 输出要求
             source_workflow: 来源工作流名称（用于专家匹配隔离）
-            constraints: 强制约束列表（2026-06-14 新增）
-            enable_handoff: 是否启用Handoff机制（2026-06-14 新增，默认False）
-            output_requirements: 输出要求（2026-06-14 新增）
+            constraints: 强制约束列表
         
         Returns:
             Dict: 执行计划或执行结果
@@ -153,11 +141,8 @@ class Orchestrator:
                     }
                 }
         
-        if _handoff_depth > 0:
-            print(f"\n[Orchestrator] 接力执行 (depth={_handoff_depth}): {task_description[:50]}...")
-        else:
-            print(f"\n[Orchestrator] 开始执行任务: {task_description}")
-            print(f"[Orchestrator] 模式: {self.mode}")
+        print(f"\n[Orchestrator] 开始执行任务: {task_description}")
+        print(f"[Orchestrator] 模式: {self.mode}")
         
         # 0. 如果指定了 agent_id，跳过匹配直接使用
         if agent_id:
@@ -314,7 +299,6 @@ class Orchestrator:
             "max_iterations": max_iterations,
             "context": json.dumps(task_context, ensure_ascii=False) if task_context else None,
             "constraints": constraints,  # 强制约束
-            "enable_handoff": enable_handoff or complexity.needs_parallel,  # Handoff开关（自动或手动）
             "output_requirements": output_requirements,  # 输出要求
             "injection_level": complexity.recommended_injection_level  # 注入等级
         }
@@ -325,12 +309,6 @@ class Orchestrator:
             task=task,
             agent_config=agent_config
         )
-
-        # 2026-06-16: Handoff检测移到if/else之前，确保execute模式也能处理
-        handoff = self.handoff_detector.detect(execution_result, current_depth=0)
-        if handoff:
-            print("\n[Orchestrator] 检测到 handoff 标记，自动处理...")
-            return self._process_handoff(handoff)
 
         # 7. 返回结果
         if self.mode == "plan" or execution_result.get("mode_degraded"):
@@ -358,14 +336,6 @@ class Orchestrator:
                     "summary": "字符串：执行结果摘要（1-2句话）",
                     "outputs": "数组：输出文件路径或关键结果",
                     "duration": "数值：执行耗时（秒）"
-                },
-                
-                # === 新增：Handoff 检测提示（给主 AI）===
-                "handoff_hint": {
-                    "enabled": True,
-                    "check": "如果 result.get('status') == 'handoff'",
-                    "action": "调用 delegate_task(tasks=result['pending_tasks']) 并行执行孙 agent",
-                    "final_goal": "如果有 final_goal，调用 delegate_task(goal=final_goal) 完成接力"
                 },
                 
                 # === 新增：状态追踪 ===
@@ -723,128 +693,6 @@ class Orchestrator:
 
         return stats
 
-    # ============================================================
-    # Handoff 接力传递
-    # ============================================================
-    
-    def execute_with_handoff(self, task_description: str,
-                              required_capabilities: List[str] = None,
-                              model: str = None,
-                              timeout: int = None,
-                              context: Dict = None,
-                              max_iterations: int = 50,
-                              current_depth: int = 0) -> Dict[str, Any]:
-        """
-        执行任务并自动处理 handoff 接力
-        
-        Args:
-            task_description: 任务描述
-            required_capabilities: 所需能力
-            model: 模型名称
-            timeout: 超时时间
-            context: 执行上下文
-            max_iterations: 最大迭代次数
-            current_depth: 当前接力深度
-        
-        Returns:
-            Dict: 最终执行结果
-        """
-        # 执行初始任务
-        result = self.execute(
-            task_description=task_description,
-            required_capabilities=required_capabilities,
-            model=model,
-            timeout=timeout,
-            context=context,
-            max_iterations=max_iterations,
-            _handoff_depth=current_depth
-        )
-        
-        # 检测 handoff
-        handoff = self.handoff_detector.detect(result, current_depth)
-        
-        if handoff:
-            return self._process_handoff(handoff)
-        
-        return result
-    
-    def _process_handoff(self, handoff: HandoffRequest) -> Dict[str, Any]:
-        """
-        处理接力请求
-        
-        Args:
-            handoff: 接力请求对象
-        
-        Returns:
-            Dict: 最终结果
-        """
-        print(f"\n[Handoff] 检测到接力请求 (depth={handoff.depth})")
-        print(f"  Summary: {handoff.summary}")
-        print(f"  Pending tasks: {len(handoff.pending_tasks)}")
-        print(f"  Final goal: {handoff.final_goal[:50]}..." if handoff.final_goal else "  Final goal: (无)")
-        
-        # 1. 并行执行 pending_tasks
-        parallel_results = []
-        if handoff.pending_tasks:
-            print(f"\n[Handoff] 并行执行 {len(handoff.pending_tasks)} 个任务...")
-            parallel_results = self.batch_execute(handoff.pending_tasks, parallel=True)
-        
-        # 2. 创建接力 agent 完成最终目标
-        if handoff.final_goal:
-            print(f"\n[Handoff] 创建接力 agent 完成最终目标...")
-            
-            # 构建接力上下文
-            relay_context = {
-                "handoff_summary": handoff.summary,
-                "completed_steps": handoff.completed,
-                "parallel_results": self._extract_summaries(parallel_results),
-                "original_context": handoff.context
-            }
-            
-            # 递归执行，支持接力 agent 也返回 handoff
-            relay_result = self.execute_with_handoff(
-                task_description=handoff.final_goal,
-                context=relay_context,
-                current_depth=handoff.depth
-            )
-            
-            return {
-                "status": "completed",
-                "summary": f"接力完成 (depth={handoff.depth})",
-                "handoff_summary": handoff.summary,
-                "parallel_tasks_count": len(handoff.pending_tasks),
-                "final_result": relay_result
-            }
-        else:
-            # 没有最终目标，直接汇总结果
-            return {
-                "status": "completed",
-                "summary": f"并行任务完成 (depth={handoff.depth})",
-                "handoff_summary": handoff.summary,
-                "completed_steps": handoff.completed,
-                "parallel_results": parallel_results
-            }
-    
-    def _extract_summaries(self, results: Any) -> List[str]:
-        """从结果中提取摘要"""
-        summaries = []
-        
-        if isinstance(results, list):
-            for r in results:
-                if isinstance(r, dict):
-                    summaries.append(r.get("summary", str(r)[:100]))
-                else:
-                    summaries.append(str(r)[:100])
-        elif isinstance(results, dict):
-            if "results" in results:
-                for r in results["results"]:
-                    if isinstance(r, dict):
-                        summaries.append(r.get("summary", str(r)[:100]))
-            else:
-                summaries.append(results.get("summary", str(results)[:100]))
-        
-        return summaries
-    
     # ============================================================
     # 自动优化（Evolver）
     # ============================================================

@@ -20,7 +20,6 @@ from vector_store import vector_store
 from matcher import matcher
 from generator import generator
 from orchestrator import orchestrator
-from handoff import HandoffDetector
 
 
 def cmd_init(args):
@@ -206,58 +205,6 @@ def cmd_stats(args):
         print(f"  {key}: {value}")
 
 
-def cmd_detect_handoff(args):
-    """检测 handoff 标记"""
-    detector = HandoffDetector()
-    
-    # 读取结果数据
-    if args.result.startswith('{') or args.result.startswith('['):
-        # 直接 JSON 字符串
-        try:
-            result_data = json.loads(args.result)
-        except json.JSONDecodeError as e:
-            print(f"错误: JSON 解析失败 - {e}")
-            sys.exit(1)
-    else:
-        # 文件路径
-        try:
-            with open(args.result, 'r') as f:
-                result_data = json.load(f)
-        except FileNotFoundError:
-            print(f"错误: 文件不存在 - {args.result}")
-            sys.exit(1)
-        except json.JSONDecodeError as e:
-            print(f"错误: JSON 解析失败 - {e}")
-            sys.exit(1)
-    
-    # 检测 handoff
-    handoff = detector.detect(result_data)
-    
-    output = {
-        "has_handoff": handoff is not None
-    }
-    
-    if handoff:
-        output["handoff_request"] = handoff.to_dict()
-        output["execution_plan"] = {
-            "type": "tool_call_request",
-            "tool": "delegate_task",
-            "params": {
-                "tasks": handoff.pending_tasks
-            }
-        }
-        if args.verbose:
-            print(f"\n检测到 Handoff:")
-            print(f"  Summary: {handoff.summary}")
-            print(f"  Pending tasks: {len(handoff.pending_tasks)}")
-            print(f"  Final goal: {handoff.final_goal[:50] if handoff.final_goal else '(无)'}...")
-    else:
-        if args.verbose:
-            print("\n未检测到 Handoff 标记")
-    
-    print(json.dumps(output, indent=2, ensure_ascii=False))
-
-
 def cmd_feedback(args):
     """回传执行结果"""
     # 解析结果数据
@@ -371,7 +318,7 @@ def cmd_cleanup_tasks(args):
                      ensure_ascii=False, indent=2))
 
 
-def _build_feature_instructions(plan: dict, auto_handoff: bool, auto_feedback: bool) -> list:
+def _build_feature_instructions(plan: dict, auto_feedback: bool) -> list:
     """构建特性执行指令"""
     instructions = []
     
@@ -386,29 +333,7 @@ def _build_feature_instructions(plan: dict, auto_handoff: bool, auto_feedback: b
     
     step_num = 2
     
-    # 步骤2: 检测 Handoff(如果启用)
-    if auto_handoff:
-        instructions.append({
-            "step": step_num,
-            "action": "detect_handoff",
-            "description": "检测 Handoff 标记",
-            "command": f"python bin/agent-pool detect-handoff --result '{{{{subagent_result}}}}'",
-            "output_key": "handoff_detection"
-        })
-        step_num += 1
-        
-        # 步骤3: 如果有 Handoff,执行并行任务
-        instructions.append({
-            "step": step_num,
-            "action": "delegate_task_if_handoff",
-            "description": "如果检测到 Handoff,执行并行任务",
-            "condition": "{{handoff_detection.has_handoff}}",
-            "params": "{{handoff_detection.execution_plan.params}}",
-            "output_key": "handoff_result"
-        })
-        step_num += 1
-    
-    # 步骤4: 回传 Feedback(如果启用)
+    # 步骤2: 回传 Feedback(如果启用)
     if auto_feedback:
         instructions.append({
             "step": step_num,
@@ -471,14 +396,12 @@ def cmd_execute_full(args):
         "strategy": plan['strategy'],
         "execution": plan['execution'],
         "features": {
-            "auto_handoff": args.auto_handoff,
             "auto_feedback": args.auto_feedback
         },
-        "pending_instructions": _build_feature_instructions(plan, args.auto_handoff, args.auto_feedback)
+        "pending_instructions": _build_feature_instructions(plan, args.auto_feedback)
     }
     
     print(f"\n[execute-full] 高级特性:")
-    print(f"  自动 Handoff: {args.auto_handoff}")
     print(f"  自动 Feedback: {args.auto_feedback}")
     print(f"  指令数量: {len(execution_plan['pending_instructions'])}")
     
@@ -527,11 +450,6 @@ def main():
     # stats
     subparsers.add_parser("stats", help="显示统计")
     
-    # detect-handoff
-    handoff_parser = subparsers.add_parser("detect-handoff", help="检测 handoff 标记")
-    handoff_parser.add_argument("--result", required=True, help="执行结果(JSON 字符串或文件路径)")
-    handoff_parser.add_argument("--verbose", "-v", action="store_true", help="详细输出")
-    
     # feedback
     feedback_parser = subparsers.add_parser("feedback", help="回传执行结果")
     feedback_parser.add_argument("--agent-id", required=True, help="Agent ID")
@@ -544,9 +462,8 @@ def main():
     full_parser.add_argument("--capabilities", help="所需能力(逗号分隔)")
     full_parser.add_argument("--model", help="模型名称")
     full_parser.add_argument("--timeout", type=int, default=300, help="超时时间")
-    full_parser.add_argument("--no-handoff", dest="auto_handoff", action="store_false", help="禁用自动 Handoff")
     full_parser.add_argument("--no-feedback", dest="auto_feedback", action="store_false", help="禁用自动 Feedback")
-    full_parser.set_defaults(auto_handoff=True, auto_feedback=True)
+    full_parser.set_defaults(auto_feedback=True)
     
     # execute-batch
     batch_parser = subparsers.add_parser("execute-batch", help="批量执行任务(返回delegate_task参数)")
@@ -596,7 +513,6 @@ def main():
         "execute": cmd_execute,
         "generate": cmd_generate,
         "stats": cmd_stats,
-        "detect-handoff": cmd_detect_handoff,
         "feedback": cmd_feedback,
         "execute-full": cmd_execute_full,
         "execute-batch": cmd_execute_batch,
