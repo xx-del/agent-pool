@@ -7,7 +7,7 @@ STOPWORDS = {
     "被", "把", "等", "时", "中", "上", "下", "内", "外", "前", "后", "这", "那",
     "该", "此", "其", "如", "若", "则", "但", "而", "且", "也", "都", "就", "才",
     "只", "仅", "最", "很", "更", "还", "又", "再", "已", "正", "要", "会", "能",
-    "可", "应", "需", "须", "请", "将", "进行", "执行", "检测", "脚本", "步骤",
+    "可", "应", "需", "须", "进行", "执行", "检测", "脚本", "步骤",
     "条件", "满足", "输出", "结果", "文件", "路径", "目录", "the", "a", "an", "is",
     "are", "was", "were", "be", "been", "being", "have", "has", "had", "do", "does",
     "did", "will", "would", "could", "should", "may", "might", "must", "can", "to",
@@ -31,6 +31,14 @@ TASK_TYPE_PHRASE = {
 MAX_PROFILE_LEN = 200
 MAX_KEYWORDS = 20
 MAX_KEYWORD_LEN = 40
+# 中文关键词上限：超过即视为整句/描述碎片，丢弃（宁可少不可脏）
+MAX_CN_TERM_LEN = 8
+# 常见文件扩展名：分词后独立成 token（如 urls.txt 切出的 txt）时一律剔除。
+# 注意：url/api 等纯领域词不在表内，不受影响。
+FILE_EXTENSIONS = {
+    "txt", "json", "md", "csv", "yaml", "yml", "log", "py", "js",
+    "html", "css", "png", "jpg", "zip", "rar", "pdf",
+}
 
 
 def _json_unescape(word: str) -> str:
@@ -61,9 +69,15 @@ def _extract_terms(text: str) -> List[str]:
     for t in tokens:
         if t in STOPWORDS:
             continue
-        if re.fullmatch(r"[a-z0-9_\-\\./]+", t) and ("." in t or "/" in t or "_" in t):
-            if not re.fullmatch(r"[a-z]{2,}(\d+)?", t):
-                continue
+        # 中文整句不作关键词：超过上限的 token 直接丢弃（宁可少不可脏）
+        if t[0] >= "\u4e00" and len(t) > MAX_CN_TERM_LEN:
+            continue
+        # 仅剔除明显路径碎片：http 开头 / 斜杠开头 / 已知扩展名独立成词或带点后缀。
+        # 纯领域词（tcp_scan/port_scan/deep_scan/webadmin_url_list）即便含 _ 也保留。
+        if t.startswith("http") or t.startswith("/"):
+            continue
+        if t in FILE_EXTENSIONS or any(t.endswith("." + ext) for ext in FILE_EXTENSIONS):
+            continue
         out.append(t)
     return out
 
