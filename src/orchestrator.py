@@ -483,8 +483,16 @@ class Orchestrator:
             # 获取/创建 Agent（match_only 时只取元数据，不创建）
             if match_only:
                 if strategy in ("reuse", "reuse_specialist", "borrow"):
+                    # match_only 语义【P2-2/P3-1】：agent_id 取自 match_result，是**源 agent id**，
+                    # 此处三类策略（reuse/borrow/reuse_specialist）统一走源 id，不创建新 agent。
+                    # 下游任务记账/结果反馈都会记到源 agent 头上——这是「只匹配」的正确语义；
+                    # 注意 borrow 与普通模式不同：普通 borrow 会 registry.add_agent(borrowed_config)
+                    # 新建带新 id 的 agent，match_only 则跳过创建直接复用源 agent。
                     agent_id = match_result.agent_id
                 else:  # generate / create_specialist：占位 id，不调用 generator
+                    # match_only 语义【P2-2】：agent_id 为占位符（gen-candidate-<idx>），
+                    # 不调用 generator；agent_config 恒为空 dict（MatchResult 构造器 config or {}
+                    # 兜底），下游凭占位 id 识别「需要新建」，由主 agent 在真实执行时落地。
                     agent_id = f"gen-candidate-{idx}"
                 agent_config = match_result.config
             elif strategy == "reuse":
