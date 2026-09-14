@@ -57,3 +57,7 @@ def test_error_message_wins_for_plain_error():
 def test_generic_error_names_stay_unknown():
     assert classify_error("ValueError", "some business failure") == "unknown"
     assert classify_error("RuntimeError", "") == "unknown"
+def test_chinese_file_not_found():
+    """中文"没有那个文件或目录"应归类为 tool_missing。"""
+    assert classify_error(None, "cat: /x: 没有那个文件或目录") == "tool_missing"
+    assert classify_error(None, "ls: 没有那个文件") == "tool_missing"

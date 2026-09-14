@@ -22,6 +22,7 @@ _CATEGORY_KEYWORDS: dict = {
     "tool_missing": [
         "not found", "no such file", "module not found", "modulenotfound",
         "command not found", "filenotfound", "nosuchfile", "找不到", "不存在",
+        "没有那个文件",
     ],
     "permission": [
         "permission denied", "not permitted", "permissionerror",
