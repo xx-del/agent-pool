@@ -16,7 +16,7 @@ user-invocable: true
 **Phase 1 完成**（基础优化）:
 - ✅ Goal注入量减少 **97%**（3,000字符 → 85字符）
 - ✅ 约束位置从 15% 移至 **3%**（开头优先）
-- ✅ Handoff按需注入（默认关闭）
+- ✅ Handoff 已移除（子 agent 可直接 delegate）
 - ✅ 移除冗余提示词（Personality/Style/Values）
 
 **Phase 2 完成**（智能注入）:
@@ -54,43 +54,15 @@ delegate_task(
 # 1. 调用 agent-pool CLI（完整路径，无需依赖 PATH）
 result = terminal("python ~/.hermes/skills/openclaw-imports/agent-pool/bin/agent-pool execute-batch --tasks '[...]' --parallel --json")
 
-# 2. 返回 tool_call_request（2026-06-23 回滚恢复）
-# CLI 返回的 tool_call_request 包含 delegate_task 参数
-# 子agent直接将其作为 HANDOFF: 标记返回给主AI
-# 主AI会识别 HANDOFF: 标记并调用 delegate_task 创建孙agent
+# 2. 提取参数并直接 delegate_task
 import json
 task_plan = json.loads(result['output'])
-
-# 3. 包装为HANDOFF格式返回给主AI
-handoff_result = {
-    "status": "handoff",
-    "summary": f"批量执行 {task_plan.get('agent_count', 0)} 个任务",
-    "pending_tasks": task_plan["params"]["tasks"],
-    "final_goal": "合并所有分析结果",
-    "_execution_plan": task_plan  # 保留原始执行计划
-}
-return handoff_result
+delegate_task(tasks=task_plan["params"]["tasks"])
 ```
 
-**输出格式**（2026-06-23 回滚恢复）：
-```json
-{
-  "status": "handoff",
-  "summary": "批量执行 2 个任务",
-  "pending_tasks": [
-    {"goal": "分析数据批次1", "context": "...", "toolsets": [...], "max_iterations": 50},
-    {"goal": "分析数据批次2", "context": "...", "toolsets": [...], "max_iterations": 50}
-  ],
-  "final_goal": "合并所有分析结果"
-}
-
-
-**使用方式**：
-子agent调用execute-batch后，直接返回结果。agent-pool会自动检测handoff标记并创建孙agent，主AI收到的是最终结果。
+> **注意**：子 agent 已可直接 delegate，handoff 模式已移除。无需手动包装 HANDOFF 格式。
 
 **详见**：`references/delegate-task-parallel-trap.md`
-
----
 
 ---
 
@@ -119,44 +91,6 @@ orchestrator.execute(
 | 优化后（constraints参数） | 70字符 | 4% | 低 |
 
 ---
-
-## Handoff 说明注入（2026-06-23 更新）
-
-**注意区分两个概念**：
-1. **Handoff 说明注入** - 将 handoff 使用说明注入到子 agent 的 context 中
-2. **Handoff 检测处理** - 主agent检测 HANDOFF 标记并创建孙agent
-
-**本章节只涉及 Handoff 说明注入**。
-
-**自动注入**：`agent_pool_client.py` 的 `_inject_handoff_context()` 方法在 `auto_handoff=True` 时自动注入 handoff 处理指令到 context。
-
-```python
-# 自动注入到 context 中的内容（无需手动调用）
-## Handoff 自动处理
-
-如果子 agent 返回结果包含 `"status": "handoff"`，表示需要并行启动孙 agent：
-
-**处理流程**：
-1. 调用 `agent-pool execute-batch --tasks '[...]' --json` 获取执行计划
-2. CLI 返回 tool_call_request（含 params.tasks）
-3. 包装为 handoff 格式返回
-4. 主agent检测到 handoff → 调用 delegate_task(tasks=pending_tasks) 创建孙agent
-```
-
-**Handoff 返回格式**（2026-06-23 回滚后）：
-```json
-{
-  "status": "handoff",
-  "summary": "批量执行 2 个任务",
-  "pending_tasks": [
-    {"goal": "分析批次1", "context": "...", "toolsets": [...], "max_iterations": 50},
-    {"goal": "分析批次2", "context": "...", "toolsets": [...], "max_iterations": 50}
-  ],
-  "final_goal": "合并所有分析结果"
-}
-```
-
-**重要**：Handoff 处理指令由 `agent_pool_client.py` 自动注入，子agent不需要手动添加。
 
 ---
 
@@ -399,7 +333,7 @@ manager.record_completion(
 
 - ✅ Goal注入量减少97%（3,000字符 → 70字符）
 - ✅ 约束位置从15%移至4%（开头优先）
-- ✅ Handoff按需注入（enable_handoff参数）
+- ✅ Handoff 已移除（子 agent 可直接 delegate）
 - ✅ 移除冗余提示词（Personality/Style/Values）
 - ✅ Context精简（仅保留任务特定信息）
 - ✅ 添加constraints参数支持
