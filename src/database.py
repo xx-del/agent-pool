@@ -6,10 +6,19 @@ Agent Pool - 数据库连接模块
 """
 
 import sqlite3
+import threading
 from typing import Optional
 from contextlib import contextmanager
 
 from config import DB_PATH, POOL_DIR
+
+# 线程本地存储：同线程复用同一连接
+_thread_local = threading.local()
+
+
+def reset_db_connection():
+    """清除线程本地连接缓存（测试/配置变更时调用）"""
+    _thread_local.conn = None
 
 
 def init_db() -> None:
@@ -164,6 +173,12 @@ def init_db() -> None:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_agents_role ON agents(role)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_agents_is_specialist ON agents(is_specialist)")
 
+        # tasks 表性能索引
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_tasks_agent_id ON tasks(agent_id)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_tasks_timestamp ON tasks(timestamp)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_tasks_strategy ON tasks(strategy)")
+
         # 迁移辅助：补齐新库/旧库缺失的列
         ensure_memory_columns(conn)
         ensure_lineage_columns(conn)
@@ -172,14 +187,33 @@ def init_db() -> None:
 
 def get_db_connection() -> sqlite3.Connection:
     """
-    获取数据库连接
-    
-    Returns:
-        sqlite3.Connection: 数据库连接对象（已设置 Row factory）
+    获取数据库连接（线程本地复用 + 性能 PRAGMA）
+
+    同一线程多次调用返回同一连接对象；不同线程各自独立。
+    连接建立时一次性设置 WAL、synchronous=NORMAL、cache_size=-8000、
+    mmap_size=64MB。
     """
+    conn = getattr(_thread_local, "conn", None)
+    if conn is not None:
+        # 检测连接是否已被外部关闭
+        try:
+            conn.execute("SELECT 1")
+            return conn
+        except sqlite3.ProgrammingError:
+            # 连接已关闭，清除缓存并重建
+            _thread_local.conn = None
+
     POOL_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+
+    # 性能 PRAGMA（WAL 必须在首次写入前设置）
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA cache_size=-8000")       # 8 MB
+    conn.execute("PRAGMA mmap_size=67108864")     # 64 MB
+
+    _thread_local.conn = conn
     return conn
 
 
@@ -202,7 +236,7 @@ def db_transaction():
         conn.rollback()
         raise e
     finally:
-        conn.close()
+        pass  # 连接复用，不关闭
 
 
 @contextmanager
@@ -220,7 +254,7 @@ def db_cursor():
         cursor = conn.cursor()
         yield cursor
     finally:
-        conn.close()
+        pass  # 连接复用，不关闭
 
 
 def execute_query(sql: str, params: tuple | dict = (), fetch: str = "all") -> list:
