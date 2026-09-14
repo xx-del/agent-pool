@@ -338,8 +338,9 @@ def cmd_failure_report(args):
     try:
         from failure_clusterer import cluster_failures, fetch_failure_rows
     except ImportError as e:
-        print(json.dumps({"error": f"failure_clusterer 未就绪: {e}"}, ensure_ascii=False))
-        return
+        # 非零退出：按返回码判定的自动化不得把"未就绪"降级误判为成功。
+        print(f"failure_clusterer 未就绪: {e}", file=sys.stderr)
+        sys.exit(1)
 
     rows = fetch_failure_rows(limit=args.limit)
     report = cluster_failures(rows, min_samples=args.min_samples, ratio_threshold=args.ratio_threshold)
@@ -364,9 +365,10 @@ def cmd_cleanup_tasks(args):
     import json
     import archive_stale_tasks as ast
     if args.mode == "report":
-        print(json.dumps(ast.report_stale(), ensure_ascii=False, indent=2))
+        print(json.dumps(ast.report_stale(days=args.days), ensure_ascii=False, indent=2))
         return
-    print(json.dumps(ast.archive_stale(batch_size=args.batch_size), ensure_ascii=False, indent=2))
+    print(json.dumps(ast.archive_stale(days=args.days, batch_size=args.batch_size),
+                     ensure_ascii=False, indent=2))
 
 
 def _build_feature_instructions(plan: dict, auto_handoff: bool, auto_feedback: bool) -> list:
@@ -579,6 +581,7 @@ def main():
     ct = subparsers.add_parser("cleanup-tasks", help="归档长期 running 任务")
     ct.add_argument("--mode", choices=["report", "archive"], default="report")
     ct.add_argument("--batch-size", type=int, default=2000)
+    ct.add_argument("--days", type=int, default=7, help="归档阈值(天)")
 
     args = parser.parse_args()
     
