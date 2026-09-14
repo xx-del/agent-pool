@@ -48,8 +48,9 @@ class VectorStore:
         Returns:
             bool: 是否成功
         """
-        # 生成 embeddings
-        desc_embedding = get_embedding(description)
+        # 生成 embeddings（空描述/None 用零向量兜底，避免对 '' 调用真实 get_embedding，
+        # 与 existed 分支的 new_desc 空值处理保持一致）
+        desc_embedding = get_embedding(description) if description else np.zeros(self.dim, dtype=np.float32)
         # 弃用能力向量（2026-04-20）：不再生成 capabilities_embedding
         # 保留字段但值为零向量，避免数据库 schema 变更
         cap_embedding = np.zeros(self.dim, dtype=np.float32)
@@ -150,7 +151,8 @@ class VectorStore:
                  json.dumps(new_kws), json.dumps(new_caps), agent_id)
             )
         else:
-            self.add_vector(agent_id, name or agent_id, description or "", capabilities or [], keywords or [])
+            # 行缺失：交 add_vector 创建（空描述由 add_vector 统一兜底为零向量）
+            self.add_vector(agent_id, name or agent_id, description, capabilities, keywords)
         return True
     
     # ============================================================

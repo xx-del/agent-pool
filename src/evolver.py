@@ -602,7 +602,11 @@ class Evolver:
                          datetime.now().isoformat(), agent_id)
                     )
             
-            # 画像/关键词变更 → 向量同步（fail-open：同步失败不阻断优化）
+            # 画像/关键词变更 → 向量同步（fail-open：同步失败不阻断优化）。
+            # 注：description 类建议在 _generate_changes 中实际写入 preferences.known_issues
+            # （非 description 键，避免污染画像描述文本），因此 description 键不会出现在
+            # optimization.changes 中，本分支实际仅对 keywords/capabilities 生效——
+            # 符合规格接线（画像 description 目前无变更路径，不扩展新的变更通道）。
             if any(k in optimization.changes for k in ["description", "keywords", "capabilities"]):
                 try:
                     vector_store.sync_agent_vector(
@@ -613,7 +617,7 @@ class Evolver:
                     )
                     print(f"  [✓] 向量已更新")
                 except Exception as e:
-                    print(f"  [!] 向量同步失败(不影响优化): {e}")
+                    print(f"  [!] [Evolver] vector-sync failed(不影响优化): {e}")
             
             # 记录优化历史与谱系（含变更前快照）
             self._record_optimization(agent_id, optimization)
@@ -778,18 +782,19 @@ class Evolver:
                      now, agent_id)
                 )
         
-        # 若涉及描述/能力/关键词变更，还原向量
+        # 若涉及描述/能力/关键词变更，还原向量。
+        # 用 sync_agent_vector（按列更新）而非 add_vector 整行重建：add_vector 的
+        # INSERT OR REPLACE 会抹掉 role/personality/agent_values/stats/history/created_at
+        # 等非 description 元数据列（回滚一次即永久丢失），且与 apply 路径的 sync 不对称。
+        # 快照中未涉及的字段传 None → sync 沿用向量行现值。
         if any(k in before_changes for k in ["description", "capabilities", "keywords"]):
-            agent = registry.get_agent(agent_id)
-            if agent:
-                vector_store.add_vector(
-                    agent_id=agent_id,
-                    name=agent["name"],
-                    description=agent["description"],
-                    capabilities=agent.get("capabilities", []),
-                    keywords=agent.get("keywords", [])
-                )
-                print(f"  [✓] 向量已还原")
+            vector_store.sync_agent_vector(
+                agent_id=agent_id,
+                description=before_changes.get("description"),
+                keywords=before_changes.get("keywords"),
+                capabilities=before_changes.get("capabilities"),
+            )
+            print(f"  [✓] 向量已还原")
         
         # 标记为已回滚
         execute_update(

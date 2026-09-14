@@ -26,25 +26,33 @@ def row_counts(conn) -> dict:
 
 
 def vector_health(conn) -> dict:
-    """向量健康：agents 覆盖率 + description 与 agents 不一致数。"""
+    """向量健康：agents 覆盖率 + description 与 agents 不一致数 + 孤儿向量数。
+
+    P2-6：coverage 基于 agents JOIN vectors 统计"有向量行的 agent 数"，
+    而非 vectors 总数——避免孤儿向量（agents 无对应行的残留行）虚增覆盖率 >100%。
+    """
     try:
         row = conn.execute(
             """
             SELECT
               (SELECT COUNT(*) FROM agents) AS total,
-              (SELECT COUNT(*) FROM vectors) AS with_vec,
+              (SELECT COUNT(*) FROM agents a JOIN vectors v ON v.agent_id=a.id) AS with_vec,
               (SELECT COUNT(*) FROM agents a JOIN vectors v ON v.agent_id=a.id
-                 WHERE v.description IS DISTINCT FROM a.description) AS stale_desc
+                WHERE v.description IS DISTINCT FROM a.description) AS stale_desc,
+              (SELECT COUNT(*) FROM vectors v LEFT JOIN agents a ON a.id=v.agent_id
+                WHERE a.id IS NULL) AS orphans
             """
         ).fetchone()
         total = row[0] or 0
         with_vec = row[1] or 0
         stale_desc = row[2] or 0
+        orphans = row[3] or 0
         return {
             "total_agents": total,
             "with_vector": with_vec,
             "coverage_pct": round((with_vec / total * 100), 2) if total else 0.0,
             "stale_description": stale_desc,
+            "orphan_vectors": orphans,
         }
     except sqlite3.DatabaseError as e:
         return {"error": f"ERROR: {e}"}
