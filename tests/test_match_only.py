@@ -33,9 +33,9 @@ def _seed_borrowable_agent() -> str:
     """预置一个能命中 borrow 的源 agent（补 identity/experience 向量，模拟生产库已建索引）。
 
     任务「列出当前目录文件」的特征推断固定为 role=executor / personality=concise / task_type=general，
-    结合 COMPREHENSIVE_WEIGHTS(identity 0.45, experience 0.40, description 0.15) 与
+    结合 COMPREHENSIVE_WEIGHTS(identity 0.30, experience 0.35, description 0.35) 与
     identity sim=1.0 / experience sim=0.25 / description sim≈0.99，
-    综合相似度 ≈ 0.45 + 0.10 + 0.148 ≈ 0.70，落入 borrow 区间 [0.60, 0.75)。
+    综合相似度 ≈ 0.30 + 0.088 + 0.347 ≈ 0.734，落入 borrow 区间 [0.65, 0.80)。
     """
     source_id = "agent-file-list-001"
     registry.add_agent({

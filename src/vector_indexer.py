@@ -15,7 +15,7 @@ from typing import Optional, List, Dict, Any, Tuple
 
 from database import db_cursor, execute_insert, execute_update
 from embedding import get_embedding, cosine_similarity
-from config import EMBEDDING_DIM
+from config import EMBEDDING_DIM, COMPREHENSIVE_WEIGHTS
 
 
 class VectorIndexer:
@@ -322,25 +322,26 @@ class EnhancedVectorSearch:
                              required_capabilities: List[str] = None,
                              weights: Dict[str, float] = None) -> List[Dict[str, Any]]:
         """
-        综合多维度搜索（完整4维度）
+        综合多维度搜索（identity + experience + description；capability 向量维度已弃用）
         
         Args:
             role: 角色
             task_type: 任务类型
             personality: 人格偏好
             task_description: 任务描述（用于描述搜索）
-            required_capabilities: 所需能力列表
-            weights: 权重配置
+            required_capabilities: 所需能力列表（仅过滤标记；向量能力搜索需 weights['capability']>0）
+            weights: 权重配置（与 config.COMPREHENSIVE_WEIGHTS 合并，缺省键用默认值）
+        
+        已知缺口（P2-4 记录，不在此实现）：
+        task_type 推断缺口——task_analyzer.analyze_features 未填 task_type（恒 general），
+        experience 维度区分度受限，列入后续修复（不做 task_type 注入，超本次范围）。
         
         Returns:
             List[Dict]: 搜索结果
         """
-        W = weights or {
-            "identity": 0.30,
-            "experience": 0.35,
-            "capability": 0.0,   # 能力维度已弃用（capabilities_embedding 停用）
-            "description": 0.35,
-        }
+        # 权重单一来源：config.COMPREHENSIVE_WEIGHTS（P2-2：vector_indexer 内不再定义第二份默认权重），
+        # 调用方显式 weights 仅做覆盖合并
+        W = {**COMPREHENSIVE_WEIGHTS, **(weights or {})}
         
         # 1. 身份搜索（identity）- 权重 0.30
         identity_results = self.search_by_identity(role, personality, limit=50)
@@ -351,7 +352,8 @@ class EnhancedVectorSearch:
         experience_map = {r["agent_id"]: r["similarity"] for r in experience_results}
         
         # 3. 能力搜索（capability）- 已弃用：capabilities_embedding 不再生成
-        #    仅在显式传入 required_capabilities 时保留加权入口（向后兼容），默认 0 权重
+        #    仅当调用方显式将 weights['capability']>0 时才启用向量能力搜索；
+        #    显式能力过滤统一由 matcher._filter_by_capabilities 承担
         capability_map = {}
         if required_capabilities and W.get("capability", 0) > 0:
             capability_results = self._search_by_capabilities(required_capabilities, limit=50)
@@ -374,12 +376,12 @@ class EnhancedVectorSearch:
             cap_sim = capability_map.get(agent_id, 0.0)
             desc_sim = description_map.get(agent_id, 0.0)
             
-            # 加权总分
+            # 加权总分（W 由 COMPREHENSIVE_WEIGHTS 合并而来，四键必然存在——不再有旧值 fallback 漂移）
             total = (
-                id_sim * W.get("identity", 0.35) +
-                exp_sim * W.get("experience", 0.30) +
-                cap_sim * W.get("capability", 0.20) +
-                desc_sim * W.get("description", 0.15)
+                id_sim * W["identity"] +
+                exp_sim * W["experience"] +
+                cap_sim * W["capability"] +
+                desc_sim * W["description"]
             )
             
             combined.append({
