@@ -30,3 +30,25 @@ def test_clean_keywords_removes_corruption_and_limits():
 def test_clean_keywords_dedup_and_order():
     kws = clean_keywords(["url", "提取", "url", "批量", "解析"])
     assert kws == sorted(["url", "提取", "批量", "解析"])
+
+
+from matcher import SmartMatcher
+
+
+def test_borrowed_description_is_profile_not_raw_task(tmp_db):
+    """borrow 创建 agent 的 description 必须是画像，不是任务原文。"""
+    source = {
+        "id": "src-agent", "name": "源agent", "role": "executor",
+        "personality": "balanced", "style": "concise", "values": [],
+        "description": "擅长 URL 解析", "model": "default", "skills": [],
+        "capabilities": ["url_analysis"], "preferences": {}, "evolvable": True,
+        "is_specialist": 0,
+    }
+    m = SmartMatcher()
+    task = "读取 urls.txt 中所有 URL 批量判断存活并提取标题输出到 urls_info.json"
+    cfg = m._create_borrowed_config(source, task, None, None)
+    assert cfg["description"] != task
+    assert "urls.txt" not in cfg["description"]
+    assert "urls_info.json" not in cfg["description"]
+    assert len(cfg["description"]) <= 200
+    assert isinstance(cfg["keywords"], list) and len(cfg["keywords"]) > 0

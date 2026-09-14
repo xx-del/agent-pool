@@ -16,6 +16,7 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime
 
 from logger import logger
+from profile import build_agent_profile
 from config import (
     REUSE_THRESHOLD,
     BORROW_THRESHOLD,
@@ -542,7 +543,8 @@ class SmartMatcher:
                 borrowed_config = self._create_borrowed_config(
                     agent, 
                     task_description,
-                    required_capabilities
+                    required_capabilities,
+                    task_features
                 )
                 
                 # 构建候选池（附加信息，不改变策略）
@@ -652,8 +654,14 @@ class SmartMatcher:
     
     def _create_borrowed_config(self, source_agent: Dict,
                                  task_description: str,
-                                 required_capabilities: List[str] = None) -> Dict:
+                                 required_capabilities: List[str] = None,
+                                 task_features: TaskFeatures = None) -> Dict:
         """创建借用配置"""
+        profile = build_agent_profile(
+            task_description,
+            task_type=getattr(task_features, "task_type", None) if task_features else None,
+            domains=list(task_features.domains or []) if task_features else None,
+        )
         timestamp = datetime.now().strftime("%Y-%m-%d-%H%M%S-%f")[:26]  # 精确到微秒
         safe_name = task_description[:30].replace(" ", "-").lower()
         safe_name = "".join(c if c.isalnum() or c == "-" else "" for c in safe_name)
@@ -674,12 +682,12 @@ class SmartMatcher:
             "personality": source_agent.get("personality", template_rec["personality"]),
             "style": source_agent.get("style", template_rec["style"]),
             "values": source_agent.get("values", template_rec["values"]),
-            "description": task_description,
+            "description": profile["description"],
             "model": source_agent.get("model", DEFAULT_MODEL),
             "skills": source_agent.get("skills", []),
             "capabilities": merged_caps,
             "preferences": source_agent.get("preferences", {}),
-            "keywords": source_agent.get("keywords", []),
+            "keywords": profile["keywords"],
             "evolvable": True,
             "is_specialist": 0,
             "borrowed_from": source_agent["id"],
@@ -691,6 +699,12 @@ class SmartMatcher:
                                    task_features: TaskFeatures,
                                    required_capabilities: List[str]) -> Dict:
         """创建专家 Agent 配置"""
+        profile = build_agent_profile(
+            task_description,
+            task_type=getattr(task_features, "task_type", None),
+            domains=list(task_features.domains or []),
+        )
+        merged_keywords = list(dict.fromkeys(profile["keywords"] + (task_features.domain_keywords or [])))[:20]
         timestamp = datetime.now().strftime("%Y-%m-%d-%H%M%S-%f")[:26]  # 精确到微秒
         random_suffix = uuid.uuid4().hex[:8]  # 添加 8 位随机字符确保唯一性
         domain = task_features.domains[0] if task_features.domains else "general"
@@ -707,12 +721,12 @@ class SmartMatcher:
             "id": new_id,
             "name": f"{domain} 专家",
             "role": "specialist",
-            "description": task_description,
+            "description": profile["description"],
             "model": source_agent.get("model", DEFAULT_MODEL),
             "skills": source_agent.get("skills", []),
             "capabilities": merged_caps,
             "preferences": source_agent.get("preferences", {}),
-            "keywords": list(set(source_agent.get("keywords", []) + (task_features.domain_keywords or []))),  # ← 添加 or [] 防止 None
+            "keywords": merged_keywords,
             "evolvable": True,
             "is_specialist": 1,
             "specialization_domain": domain,
@@ -723,6 +737,11 @@ class SmartMatcher:
                                           task_features: TaskFeatures,
                                           required_capabilities: List[str]) -> Dict:
         """生成基础专家配置（无借用源）"""
+        profile = build_agent_profile(
+            task_description,
+            task_type=getattr(task_features, "task_type", None),
+            domains=list(task_features.domains or []),
+        )
         timestamp = datetime.now().strftime("%Y-%m-%d-%H%M%S-%f")[:26]  # 精确到微秒
         random_suffix = uuid.uuid4().hex[:8]  # 添加 8 位随机字符确保唯一性
         domain = task_features.domains[0] if task_features.domains else "general"
@@ -733,12 +752,12 @@ class SmartMatcher:
             "id": new_id,
             "name": f"{domain} 专家",
             "role": "specialist",
-            "description": task_description,
+            "description": profile["description"],
             "model": DEFAULT_MODEL,
             "skills": [],
             "capabilities": list(set(required_capabilities or []) | set(task_features.required_capabilities or [])),
             "preferences": {},
-            "keywords": task_features.domain_keywords or [],
+            "keywords": profile["keywords"],
             "evolvable": True,
             "is_specialist": 1,
             "specialization_domain": domain,
