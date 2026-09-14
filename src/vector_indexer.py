@@ -336,27 +336,28 @@ class EnhancedVectorSearch:
             List[Dict]: 搜索结果
         """
         W = weights or {
-            "identity": 0.35,
-            "experience": 0.30,
-            "capability": 0.20,
-            "description": 0.15
+            "identity": 0.30,
+            "experience": 0.35,
+            "capability": 0.0,   # 能力维度已弃用（capabilities_embedding 停用）
+            "description": 0.35,
         }
         
-        # 1. 身份搜索（identity）- 权重 0.35
+        # 1. 身份搜索（identity）- 权重 0.30
         identity_results = self.search_by_identity(role, personality, limit=50)
         identity_map = {r["agent_id"]: r["similarity"] for r in identity_results}
         
-        # 2. 经验搜索（experience）- 权重 0.30
+        # 2. 经验搜索（experience）- 权重 0.35
         experience_results = self.search_by_experience(task_type, limit=50)
         experience_map = {r["agent_id"]: r["similarity"] for r in experience_results}
         
-        # 3. 能力搜索（capability）- 权重 0.20
+        # 3. 能力搜索（capability）- 已弃用：capabilities_embedding 不再生成
+        #    仅在显式传入 required_capabilities 时保留加权入口（向后兼容），默认 0 权重
         capability_map = {}
-        if required_capabilities:
+        if required_capabilities and W.get("capability", 0) > 0:
             capability_results = self._search_by_capabilities(required_capabilities, limit=50)
             capability_map = {r["agent_id"]: r["similarity"] for r in capability_results}
         
-        # 4. 描述搜索（description）- 权重 0.15
+        # 4. 描述搜索（description）- 权重 0.35
         description_map = {}
         if task_description:
             description_results = self._search_by_description(task_description, limit=50)

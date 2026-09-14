@@ -184,12 +184,14 @@ LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 # 语义匹配配置
 # ============================================================
 
-# 多维度综合匹配权重（2026-04-20 更新：弃用能力字段）
+# 匹配权重（2026-09-14 修订）：capability 维度已弃用（capabilities_embedding 2026-04-20 起不再生成），
+#  → 权重归 0；能力仅在显式传 required_capabilities 时做子集过滤（matcher._filter_by_capabilities）
+#  identity/experience/description 归一化：0.30 / 0.35 / 0.35（description 画像化后为主语义特征）
 COMPREHENSIVE_WEIGHTS = {
-    "identity": 0.45,      # 身份向量（role + personality + values）↑ 从 0.35 提升
-    "experience": 0.40,    # 经验向量（task_types + description）↑ 从 0.30 提升
-    "capability": 0.00,    # 能力匹配 ↓ 从 0.20 弃用（能力只是标签，不参与匹配）
-    "description": 0.15    # 原始描述匹配
+    "identity": 0.30,
+    "experience": 0.35,
+    "capability": 0.0,
+    "description": 0.35,
 }
 
 # 身份向量内部权重
