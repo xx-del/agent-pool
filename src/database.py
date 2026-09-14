@@ -122,7 +122,10 @@ def init_db() -> None:
                 strategy TEXT,
                 duration REAL,
                 error TEXT,
-                error_message TEXT
+                error_message TEXT,
+                task_description TEXT DEFAULT '',
+                error_category TEXT DEFAULT '',
+                candidates TEXT DEFAULT '[]'
             )
         """)
 
@@ -164,6 +167,7 @@ def init_db() -> None:
         # 迁移辅助：补齐新库/旧库缺失的列
         ensure_memory_columns(conn)
         ensure_lineage_columns(conn)
+        ensure_tasks_columns(conn)
 
 
 def get_db_connection() -> sqlite3.Connection:
@@ -361,6 +365,16 @@ def ensure_lineage_columns(conn) -> None:
     for name, default in (("before_changes", "'{}'"), ("before_score", "0.0")):
         if name not in cols:
             conn.execute(f"ALTER TABLE optimization_lineage ADD COLUMN {name} TEXT DEFAULT {default}")
+    conn.commit()
+
+
+def ensure_tasks_columns(conn) -> None:
+    """tasks 表补 ledger 列（task_description/error_category/candidates），幂等。"""
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()]
+    for name, default in (("task_description", "''"), ("error_category", "''"),
+                          ("candidates", "'[]'")):
+        if name not in cols:
+            conn.execute(f"ALTER TABLE tasks ADD COLUMN {name} TEXT DEFAULT {default}")
     conn.commit()
 
 
