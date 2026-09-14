@@ -10,8 +10,9 @@ import json
 import argparse
 from pathlib import Path
 
-# 添加 src 到路径
+# 添加 src、scripts 到路径
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 
 from config import ensure_directories
 from registry import registry
@@ -331,6 +332,43 @@ def cmd_cleanup(args):
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
+def cmd_failure_report(args):
+    """输出失败聚类报表"""
+    import json
+    try:
+        from failure_clusterer import cluster_failures, fetch_failure_rows
+    except ImportError as e:
+        print(json.dumps({"error": f"failure_clusterer 未就绪: {e}"}, ensure_ascii=False))
+        return
+
+    rows = fetch_failure_rows(limit=args.limit)
+    report = cluster_failures(rows, min_samples=args.min_samples, ratio_threshold=args.ratio_threshold)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return
+    s = report["stats"]
+    print(f"完结任务 {s['counted']} / 失败 {s['failed']} (失败率 {s['fail_rate']:.1%})")
+    print("\n按失败类别:")
+    for c in report["by_category"]:
+        print(f"  {c['error_category']:<14} {c['fail_count']:>5}  ({c['share']:.1%})")
+    print("\n弱点（策略 × 类别）:")
+    if not report["weaknesses"]:
+        print("  无（样本不足或无显著弱点）")
+    for w in report["weaknesses"]:
+        print(f"  {w['strategy']:<18} {w['error_category']:<12} "
+              f"失败 {w['fail_count']}  占比 {w['ratio']:.0%}  策略失败率 {w['fail_rate']:.0%}")
+
+
+def cmd_cleanup_tasks(args):
+    """归档长期 running 脏任务（防扭曲统计）"""
+    import json
+    import archive_stale_tasks as ast
+    if args.mode == "report":
+        print(json.dumps(ast.report_stale(), ensure_ascii=False, indent=2))
+        return
+    print(json.dumps(ast.archive_stale(batch_size=args.batch_size), ensure_ascii=False, indent=2))
+
+
 def _build_feature_instructions(plan: dict, auto_handoff: bool, auto_feedback: bool) -> list:
     """构建特性执行指令"""
     instructions = []
@@ -529,7 +567,19 @@ def main():
     cleanup_parser = subparsers.add_parser("cleanup", help="清理死 Agent")
     cleanup_parser.add_argument("--mode", choices=["report", "mark", "purge"], default="report",
                                help="report=仅报告, mark=标记stale, purge=物理删除")
-    
+
+    # failure-report
+    fr = subparsers.add_parser("failure-report", help="失败聚类报表")
+    fr.add_argument("--json", action="store_true", help="输出 JSON")
+    fr.add_argument("--limit", type=int, default=5000, help="取样上限")
+    fr.add_argument("--min-samples", type=int, default=3, help="弱点最小样本数")
+    fr.add_argument("--ratio-threshold", type=float, default=0.4, help="类别占比阈值")
+
+    # cleanup-tasks
+    ct = subparsers.add_parser("cleanup-tasks", help="归档长期 running 任务")
+    ct.add_argument("--mode", choices=["report", "archive"], default="report")
+    ct.add_argument("--batch-size", type=int, default=2000)
+
     args = parser.parse_args()
     
     # 确保目录存在
@@ -549,7 +599,9 @@ def main():
         "execute-batch": cmd_execute_batch,
         "complete-task": cmd_complete_task,
         "error-stats": cmd_error_stats,
-        "cleanup": cmd_cleanup
+        "cleanup": cmd_cleanup,
+        "failure-report": cmd_failure_report,
+        "cleanup-tasks": cmd_cleanup_tasks
     }
     
     if args.command in commands:
