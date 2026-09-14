@@ -24,6 +24,7 @@ from generator import generator
 from registry import registry
 from vector_store import vector_store
 from database import execute_insert, execute_update, db_cursor
+from error_classifier import classify_error
 from hermes_client import hermes_client, HermesClient
 from handoff import HandoffDetector, HandoffHandler, HandoffRequest, MAX_HANDOFF_DEPTH
 from evolver import evolver
@@ -639,23 +640,21 @@ class Orchestrator:
     
     def _record_task_end(self, task_id: str, success: bool,
                          duration: float, result: Dict):
-        """记录任务结束"""
+        """记录任务结束（含失败类别）。"""
         status = "success" if success else "failed"
-        
+        error = result.get("error", "")
+        error_message = result.get("error_message", "")
+        category = classify_error(error, error_message) if not success else ""
+
         execute_update("""
-            UPDATE tasks SET 
+            UPDATE tasks SET
                 status = ?,
                 duration = ?,
                 error = ?,
-                error_message = ?
+                error_message = ?,
+                error_category = ?
             WHERE task_id = ?
-        """, (
-            status,
-            duration,
-            result.get("error", ""),
-            result.get("error_message", ""),
-            task_id
-        ))
+        """, (status, duration, error, error_message, category, task_id))
     
     # ============================================================
     # Agent 池清理

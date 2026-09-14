@@ -15,31 +15,21 @@
 
 from typing import Dict, Optional
 from database import execute_query, execute_update
+from error_classifier import classify_error
 
 class TaskCompletionManager:
     """任务完成管理器"""
     
-    def record_completion(self, task_id: str, status: str, 
+    def record_completion(self, task_id: str, status: str,
                           duration: Optional[float] = None,
                           error: Optional[str] = None) -> Dict:
-        """
-        记录任务完成状态
-        
-        Args:
-            task_id: 任务 ID
-            status: 任务状态（success/failed）
-            duration: 执行时长（秒）
-            error: 错误信息（失败时）
-        
-        Returns:
-            {"success": True, "task_id": str}
-        """
-        # 更新任务状态
+        """记录任务完成状态（含失败类别）。"""
+        category = classify_error(error, None) if status == "failed" else ""
         execute_update("""
-            UPDATE tasks 
-            SET status = ?, duration = ?, error = ?, error_message = ?
+            UPDATE tasks
+            SET status = ?, duration = ?, error = ?, error_message = ?, error_category = ?
             WHERE task_id = ?
-        """, (status, duration, error, error, task_id))
+        """, (status, duration, error, error, category, task_id))
         
         # 获取 agent_id 并更新成功率
         task = execute_query("SELECT agent_id FROM tasks WHERE task_id = ?", (task_id,))

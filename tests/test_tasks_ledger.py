@@ -1,6 +1,9 @@
 import sqlite3
 
 from database import init_db, execute_insert, execute_query
+from error_classifier import classify_error
+from orchestrator import Orchestrator
+from task_completion import TaskCompletionManager
 
 
 def test_tasks_table_has_ledger_columns(tmp_db):
@@ -40,3 +43,33 @@ def test_ensure_tasks_columns_migrates_legacy_table(tmp_path, monkeypatch):
     assert row[2] == ""
     assert row[3] == ""
     assert row[4] == "[]"
+
+
+def test_record_task_end_writes_error_category(tmp_db):
+    execute_insert(
+        "INSERT INTO tasks (task_id, agent_id, status) VALUES ('t-e1', 'a1', 'running')")
+    orch = Orchestrator(mode="plan")
+    orch._record_task_end("t-e1", False, 5.0,
+                          {"error": "TimeoutError", "error_message": "timed out"})
+    row = execute_query("SELECT status, error_category FROM tasks WHERE task_id='t-e1'")[0]
+    assert row["status"] == "failed"
+    assert row["error_category"] == "timeout"
+
+
+def test_record_task_end_success_category_empty(tmp_db):
+    execute_insert(
+        "INSERT INTO tasks (task_id, agent_id, status) VALUES ('t-e2', 'a1', 'running')")
+    orch = Orchestrator(mode="plan")
+    orch._record_task_end("t-e2", True, 3.0, {})
+    row = execute_query("SELECT status, error_category FROM tasks WHERE task_id='t-e2'")[0]
+    assert row["status"] == "success"
+    assert row["error_category"] == ""
+
+
+def test_record_completion_writes_error_category(tmp_db):
+    execute_insert(
+        "INSERT INTO tasks (task_id, agent_id, status) VALUES ('t-e3', 'a1', 'running')")
+    TaskCompletionManager().record_completion(
+        task_id="t-e3", status="failed", duration=9.0, error="ConnectionError: network down")
+    row = execute_query("SELECT error_category FROM tasks WHERE task_id='t-e3'")[0]
+    assert row["error_category"] == "network"
