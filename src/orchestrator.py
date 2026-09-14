@@ -526,7 +526,14 @@ class Orchestrator:
             
             # 生成 task_id 并记录任务开始（tasks 记账）
             task_id = f"task-{int(time.time() * 1000)}-{idx}"
-            self._record_task_start(task_id, agent_id, task["description"], strategy)
+            candidates = [{
+                "agent_id": agent_id,
+                "similarity": round(float(getattr(match_result, "similarity", 0.0) or 0.0), 4),
+                "strategy": strategy,
+                "selected": True,
+            }]
+            self._record_task_start(task_id, agent_id, task["description"], strategy,
+                                    candidates=candidates)
             
             # 收集 plans 映射（供 feedback 回路按 task_id 记账）
             plans.append({
@@ -585,12 +592,15 @@ class Orchestrator:
     # ============================================================
     
     def _record_task_start(self, task_id: str, agent_id: str,
-                           task_description: str, strategy: str):
-        """记录任务开始"""
+                           task_description: str, strategy: str,
+                           candidates: List[Dict] = None):
+        """记录任务开始（含 ledger 字段）。"""
         execute_insert("""
-            INSERT INTO tasks (task_id, agent_id, timestamp, status, strategy)
-            VALUES (?, ?, ?, 'running', ?)
-        """, (task_id, agent_id, datetime.now().isoformat(), strategy))
+            INSERT INTO tasks (task_id, agent_id, timestamp, status, strategy,
+                               task_description, candidates)
+            VALUES (?, ?, ?, 'running', ?, ?, ?)
+        """, (task_id, agent_id, datetime.now().isoformat(), strategy,
+              task_description, json.dumps(candidates or [], ensure_ascii=False)))
     
     def _get_strategy_reason(self, match_result) -> str:
         """

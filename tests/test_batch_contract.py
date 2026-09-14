@@ -1,3 +1,5 @@
+import json
+
 from orchestrator import Orchestrator
 from database import execute_query
 
@@ -19,3 +21,10 @@ def test_batch_execute_returns_plans_and_records_tasks(tmp_db):
         rows = execute_query("SELECT * FROM tasks WHERE task_id = ?", (plan["task_id"],))
         assert rows and rows[0]["status"] == "running"
         assert rows[0]["agent_id"] == plan["agent_id"]
+        # —— 新增：ledger 字段 ——
+        assert rows[0]["task_description"] == tasks[i]["description"]
+        cands = json.loads(rows[0]["candidates"])
+        assert isinstance(cands, list) and len(cands) >= 1
+        selected = [c for c in cands if c.get("selected")]
+        assert selected and selected[0]["agent_id"] == plan["agent_id"]
+        assert selected[0]["strategy"] == plan["strategy"]
