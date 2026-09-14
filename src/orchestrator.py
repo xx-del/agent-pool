@@ -446,7 +446,8 @@ class Orchestrator:
             }
     
     def batch_execute(self, tasks: List[Dict],
-                      parallel: bool = True) -> Dict[str, Any]:
+                      parallel: bool = True,
+                      match_only: bool = False) -> Dict[str, Any]:
         """
         批量执行任务
         
@@ -458,6 +459,7 @@ class Orchestrator:
                 - timeout: 超时时间（可选）
                 - context: 上下文（可选）
             parallel: 是否并行执行
+            match_only: 只匹配不创建 Agent（hook 场景用，generate 用占位 id）
         
         Returns:
             Dict: 执行计划或结果列表
@@ -478,14 +480,20 @@ class Orchestrator:
             # 记录匹配策略（分支前统一赋值，避免分支内未定义）
             strategy = match_result.strategy
             
-            # 获取/创建 Agent
-            if match_result.strategy == "reuse":
+            # 获取/创建 Agent（match_only 时只取元数据，不创建）
+            if match_only:
+                if strategy in ("reuse", "reuse_specialist", "borrow"):
+                    agent_id = match_result.agent_id
+                else:  # generate / create_specialist：占位 id，不调用 generator
+                    agent_id = f"gen-candidate-{idx}"
+                agent_config = match_result.config
+            elif strategy == "reuse":
                 agent_id = match_result.agent_id
                 agent_config = match_result.config
-            elif match_result.strategy == "reuse_specialist":
+            elif strategy == "reuse_specialist":
                 agent_id = match_result.agent_id
                 agent_config = match_result.config
-            elif match_result.strategy == "borrow":
+            elif strategy == "borrow":
                 agent_config = match_result.config
                 agent_id = registry.add_agent(agent_config)
                 vector_store.add_vector(
@@ -495,7 +503,7 @@ class Orchestrator:
                     capabilities=agent_config["capabilities"],
                     keywords=agent_config["keywords"]
                 )
-            elif match_result.strategy == "create_specialist":
+            elif strategy == "create_specialist":
                 task_features = match_result.task_features
                 specialization_domain = task_features.domains[0] if task_features and task_features.domains else None
                 agent_id = generator.generate_and_save(
