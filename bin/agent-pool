@@ -305,6 +305,23 @@ def cmd_complete_task(args):
     print(json.dumps(result, indent=2))
 
 
+def cmd_error_stats(args):
+    """按 error_category 统计失败分布"""
+    from database import execute_query
+    rows = execute_query(
+        """SELECT COALESCE(NULLIF(error_category,''),'none') AS category,
+                  COUNT(*) AS cnt
+           FROM tasks
+           WHERE status = 'failed'
+           GROUP BY category
+           ORDER BY cnt DESC""")
+    total = sum(r["cnt"] for r in rows)
+    print(f"失败任务总计: {total}")
+    for r in rows:
+        pct = (r["cnt"] / total * 100.0) if total else 0.0
+        print(f"  {r['category']:<15} {r['cnt']:>5}  ({pct:.1f}%)")
+
+
 def cmd_cleanup(args):
     """清理死 Agent"""
     import json
@@ -504,6 +521,9 @@ def main():
     complete_parser.add_argument("--duration", type=float, help="执行时长(秒)")
     complete_parser.add_argument("--error", help="错误信息")
 
+    # error-stats
+    subparsers.add_parser("error-stats", help="按失败类别统计任务分布")
+
     # cleanup
     cleanup_parser = subparsers.add_parser("cleanup", help="清理死 Agent")
     cleanup_parser.add_argument("--mode", choices=["report", "mark", "purge"], default="report",
@@ -527,6 +547,7 @@ def main():
         "execute-full": cmd_execute_full,
         "execute-batch": cmd_execute_batch,
         "complete-task": cmd_complete_task,
+        "error-stats": cmd_error_stats,
         "cleanup": cmd_cleanup
     }
     
