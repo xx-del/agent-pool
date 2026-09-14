@@ -121,6 +121,37 @@ class VectorStore:
             (agent_id,)
         )
         return rows > 0
+
+    def sync_agent_vector(self, agent_id: str, description: Optional[str] = None,
+                          keywords: Optional[List[str]] = None,
+                          name: Optional[str] = None,
+                          capabilities: Optional[List[str]] = None) -> bool:
+        """画像变更后同步/重算向量（幂等；行缺失则创建）。
+
+        用于：Evolver 应用优化、存量重嵌、外部字段更新。
+        description/keywords 变更时重算 description_embedding。
+        未传入的字段沿用向量行现值，避免全量重建。
+        """
+        rows = execute_query("SELECT * FROM vectors WHERE agent_id=?", (agent_id,))
+        exists = bool(rows)
+
+        if exists:
+            row = rows[0]
+            new_desc = description if description is not None else row.get("description", "")
+            new_kws = keywords if keywords is not None else (json.loads(row["keywords"]) if row.get("keywords") else [])
+            new_name = name if name is not None else row.get("name", agent_id)
+            new_caps = capabilities if capabilities is not None else (json.loads(row["capabilities"]) if row.get("capabilities") else [])
+            # 复用模块顶部导入的 get_embedding（可被测试 mock；不依赖方法内重导入）
+            desc_embedding = get_embedding(new_desc) if new_desc else np.zeros(self.dim, dtype=np.float32)
+            execute_update(
+                "UPDATE vectors SET name=?, description=?, description_embedding=?, "
+                "keywords=?, capabilities=?, updated_at=datetime('now') WHERE agent_id=?",
+                (new_name, new_desc, desc_embedding.astype(np.float32).tobytes(),
+                 json.dumps(new_kws), json.dumps(new_caps), agent_id)
+            )
+        else:
+            self.add_vector(agent_id, name or agent_id, description or "", capabilities or [], keywords or [])
+        return True
     
     # ============================================================
     # 搜索

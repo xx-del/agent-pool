@@ -25,6 +25,31 @@ def row_counts(conn) -> dict:
     return counts
 
 
+def vector_health(conn) -> dict:
+    """向量健康：agents 覆盖率 + description 与 agents 不一致数。"""
+    try:
+        row = conn.execute(
+            """
+            SELECT
+              (SELECT COUNT(*) FROM agents) AS total,
+              (SELECT COUNT(*) FROM vectors) AS with_vec,
+              (SELECT COUNT(*) FROM agents a JOIN vectors v ON v.agent_id=a.id
+                 WHERE v.description IS DISTINCT FROM a.description) AS stale_desc
+            """
+        ).fetchone()
+        total = row[0] or 0
+        with_vec = row[1] or 0
+        stale_desc = row[2] or 0
+        return {
+            "total_agents": total,
+            "with_vector": with_vec,
+            "coverage_pct": round((with_vec / total * 100), 2) if total else 0.0,
+            "stale_description": stale_desc,
+        }
+    except sqlite3.DatabaseError as e:
+        return {"error": f"ERROR: {e}"}
+
+
 def run_report() -> dict:
     report = {"db_path": str(DB_PATH)}
     if not Path(DB_PATH).exists():
@@ -36,6 +61,7 @@ def run_report() -> dict:
         conn = sqlite3.connect(DB_PATH)
         report["integrity"] = check_integrity(conn)
         report["rows"] = row_counts(conn)
+        report["vectors"] = vector_health(conn)
         conn.close()
     except sqlite3.DatabaseError as e:
         report["error"] = f"打开失败: {e}"

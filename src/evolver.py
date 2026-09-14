@@ -602,17 +602,18 @@ class Evolver:
                          datetime.now().isoformat(), agent_id)
                     )
             
-            # 更新向量（如果描述、能力或关键词变更）
-            if any(k in optimization.changes for k in ["description", "capabilities", "keywords"]):
-                agent = registry.get_agent(agent_id)
-                vector_store.add_vector(
-                    agent_id=agent_id,
-                    name=agent["name"],
-                    description=agent["description"],
-                    capabilities=agent.get("capabilities", []),
-                    keywords=agent.get("keywords", [])
-                )
-                print(f"  [✓] 向量已更新")
+            # 画像/关键词变更 → 向量同步（fail-open：同步失败不阻断优化）
+            if any(k in optimization.changes for k in ["description", "keywords", "capabilities"]):
+                try:
+                    vector_store.sync_agent_vector(
+                        agent_id=agent_id,
+                        description=optimization.changes.get("description"),
+                        keywords=optimization.changes.get("keywords"),
+                        capabilities=optimization.changes.get("capabilities"),
+                    )
+                    print(f"  [✓] 向量已更新")
+                except Exception as e:
+                    print(f"  [!] 向量同步失败(不影响优化): {e}")
             
             # 记录优化历史与谱系（含变更前快照）
             self._record_optimization(agent_id, optimization)
