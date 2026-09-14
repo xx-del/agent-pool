@@ -7,6 +7,7 @@ Agent Pool - Generator 模块
 
 import json
 import random
+import re
 from datetime import datetime
 from typing import Dict, List, Any, Optional
 
@@ -65,6 +66,25 @@ class Generator:
         
         # 推断关键词
         keywords = self._infer_keywords(task_description, required_capabilities)
+
+        # 能力画像化：description 用结构化能力画像（防任务原文污染），关键词画像词优先
+        profile_description = None
+        profile_keywords = []
+        try:
+            from profile import build_agent_profile
+            _profile = build_agent_profile(task_description)
+            profile_description = _profile.get("description")
+            profile_keywords = _profile.get("keywords") or []
+            # 剔除任务文本中出现的文件扩展名碎片（如 urls.txt → "txt"）
+            ext_fragments = {
+                m.group(1)
+                for m in re.finditer(r"\.([a-zA-Z0-9]{1,8})(?![a-zA-Z0-9])",
+                                     task_description.lower())
+            }
+            if ext_fragments:
+                profile_keywords = [k for k in profile_keywords if k not in ext_fragments]
+        except ImportError:
+            pass  # 画像模块不可用 → 保持原行为（description=任务原文、_infer_keywords）
         
         # 推断技能
         skills = self._infer_skills(required_capabilities)
@@ -101,7 +121,7 @@ class Generator:
             "values": None,  # 待补全
             "values_desc": None,
             "field_prompts": json.dumps(field_prompts, ensure_ascii=False),
-            "description": task_description,
+            "description": profile_description or task_description,
             "model": model or DEFAULT_MODEL,
             "skills": skills,
             "capabilities": template_rec.get("capabilities", required_capabilities or []),
@@ -110,7 +130,7 @@ class Generator:
                 "max_retries": 3,
                 "verbose": True
             },
-            "keywords": keywords,
+            "keywords": profile_keywords if profile_keywords else keywords,
             "evolvable": True,
             "generated": True,
             "is_specialist": is_specialist,
