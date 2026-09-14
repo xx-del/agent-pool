@@ -16,11 +16,12 @@ _CATEGORY_KEYWORDS: dict = {
     ],
     "auth": [
         "auth", "credential", "login", "unauthorized", "401",
-        "403", "登录", "凭证", "publickey", "password incorrect", "密码",
+        "403", "登录", "凭证", "publickey", "password incorrect",
+        "username or password", "password is incorrect", "密码",
     ],
     "tool_missing": [
         "not found", "no such file", "module not found", "modulenotfound",
-        "command not found", "找不到", "不存在",
+        "command not found", "filenotfound", "nosuchfile", "找不到", "不存在",
     ],
     "permission": [
         "permission denied", "not permitted", "permissionerror",
@@ -32,8 +33,9 @@ _CATEGORY_KEYWORDS: dict = {
     ],
 }
 
-# 通用性过强的词只用于 error_message（避免 error 名误分类）
-_MESSAGE_ONLY = {"error", "exception", "valueerror", "typeerror", "runtimeerror"}
+# 通用异常名（error/exception/valueerror/typeerror/runtimeerror 等）不列入任何
+# 类别关键词表：即使出现在 error 名中也无法命中，误分类方向是 unknown 而非错误归类。
+# （例如 "FileNotFoundError" 依赖 "filenotfound" 而非 "error" 命中）
 
 
 def _text(*parts) -> str:
@@ -50,9 +52,9 @@ def classify_error(error: Optional[str], error_message: Optional[str]) -> str:
         if any(w in msg_txt for w in words):
             return category
 
-    # 其次 error 名（排除通用词）
+    # 其次 error 名
     for category, words in _CATEGORY_KEYWORDS.items():
-        if any(w in err_txt for w in words if w not in _MESSAGE_ONLY):
+        if any(w in err_txt for w in words):
             return category
 
     return "unknown"

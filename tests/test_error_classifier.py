@@ -21,12 +21,15 @@ def test_auth():
     assert classify_error("", "401 Unauthorized") == "auth"
     assert classify_error("InvalidCredentials", "登录失败 凭证无效") == "auth"
     assert classify_error("", "Permission denied (publickey)") == "auth"
+    assert classify_error("", "username or password is incorrect") == "auth"
+    assert classify_error("", "Password is incorrect") == "auth"
 
 
 def test_tool_missing():
     assert classify_error("FileNotFoundError", "No such file or directory") == "tool_missing"
     assert classify_error("", "command not found: nmap") == "tool_missing"
     assert classify_error("ModuleNotFoundError", "") == "tool_missing"
+    assert classify_error("FileNotFoundError", "") == "tool_missing"
 
 
 def test_permission():
@@ -48,3 +51,9 @@ def test_empty_and_unknown():
 
 def test_error_message_wins_for_plain_error():
     assert classify_error("Error", "timeout while waiting") == "timeout"
+    assert classify_error("TimeoutError", "permission denied") == "permission"
+
+
+def test_generic_error_names_stay_unknown():
+    assert classify_error("ValueError", "some business failure") == "unknown"
+    assert classify_error("RuntimeError", "") == "unknown"
