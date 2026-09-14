@@ -14,7 +14,7 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
 
-def test_should_optimize_low_success_rate():
+def test_should_optimize_low_success_rate(tmp_db):
     """测试低成功率触发优化"""
     from evolver_simple import SimpleEvolver
     
@@ -45,7 +45,7 @@ def test_should_optimize_low_success_rate():
     assert result is True, "低成功率应触发优化"
 
 
-def test_should_not_optimize_high_success_rate():
+def test_should_not_optimize_high_success_rate(tmp_db):
     """测试高成功率不触发优化"""
     from evolver_simple import SimpleEvolver
     
@@ -75,7 +75,7 @@ def test_should_not_optimize_high_success_rate():
     assert result is False, "高成功率不应触发优化"
 
 
-def test_should_not_optimize_few_tasks():
+def test_should_not_optimize_few_tasks(tmp_db):
     """测试任务数不足不触发优化"""
     from evolver_simple import SimpleEvolver
     
@@ -105,7 +105,7 @@ def test_should_not_optimize_few_tasks():
     assert result is False, "任务数不足不应触发优化"
 
 
-def test_generate_suggestions():
+def test_generate_suggestions(tmp_db):
     """测试优化建议生成"""
     from evolver_simple import SimpleEvolver
     
