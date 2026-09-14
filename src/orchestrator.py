@@ -105,17 +105,16 @@ class Orchestrator:
                 context_data = context
             
             # 检测孙agent标识
-            if context_data.get('agent_level') == 'grandchild' or \
-               context_data.get('handoff_task_index') is not None:
+            if context_data.get('agent_level') == 'grandchild':
                 # 孙agent禁止创建子agent，返回错误提示
                 print(f"[orchestrator] ⚠️ 孙agent尝试创建子agent，已拒绝")
                 print(f"[orchestrator] agent_id: {context_data.get('agent_id', 'unknown')}")
                 print(f"[orchestrator] task_id: {context_data.get('task_id', 'unknown')}")
-                print(f"[orchestrator] 提示: 请返回 handoff 标记")
+                print(f"[orchestrator] 提示: 请返回任务完成状态")
                 
                 # 记录到文件（便于统计）
                 from pathlib import Path
-                log_file = Path("/tmp/handoff_intercept.log")
+                log_file = Path("/tmp/grandchild_intercept.log")
                 log_entry = {
                     "timestamp": time.time(),
                     "agent_id": context_data.get('agent_id'),
@@ -130,9 +129,9 @@ class Orchestrator:
                 
                 return {
                     "error": "⚠️ 孙agent禁止直接创建子agent",
-                    "hint": "请返回 handoff 标记，让主AI统一创建孙agent",
+                    "hint": "孙agent不应直接创建子agent，请将子任务交回主AI",
                     "example": {
-                        "status": "handoff",
+                        "status": "error",
                         "pending_tasks": [{
                             "description": task_description,
                             "capabilities": required_capabilities or []
@@ -253,9 +252,7 @@ class Orchestrator:
         
         # 5. 构建任务对象（使用复杂度分析结果）
 
-        # === 2026-06-16: 计算 agent_level（修复 handoff 检测）===
-        # 问题：检测代码检查 agent_level 标志，但此标志从未被设置
-        # 解决：创建任务时计算并设置 agent_level
+        # === 计算 agent_level ===
         current_agent_level = None
         if context:
             if isinstance(context, str):
@@ -724,7 +721,7 @@ class Orchestrator:
         Args:
             agent_id: 子 Agent ID
             parent_id: 父 Agent ID
-            relation: 关系类型 (borrow, evolve, handoff 等)
+            relation: 关系类型 (borrow, evolve 等)
         """
         try:
             with db_cursor() as cursor:
