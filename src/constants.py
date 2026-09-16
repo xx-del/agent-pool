@@ -49,8 +49,9 @@ DEFAULT_MODEL = 'glm-5'
 # 默认超时（秒）
 DEFAULT_TIMEOUT = 300
 
-# 最大并发 Agent 数
-MAX_CONCURRENT_AGENTS = 3
+# 并发 Agent 数由运行时（Hermes）控制，此处不设上限
+# 保留常量名以兼容导入（tests/test_integrity.py），值仅作展示上报用
+MAX_CONCURRENT_AGENTS = None
 
 # Embedding 模型
 EMBEDDING_MODEL = 'nomic-embed-text'

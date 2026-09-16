@@ -159,7 +159,7 @@ CAPABILITY_TO_TOOLSETS = {
 # ============================================================
 # 性能配置
 # ============================================================
-MAX_CONCURRENT_AGENTS = 3      # 最大并发 Agent 数
+MAX_CONCURRENT_AGENTS = None   # 由运行时控制，不设上限
 DEFAULT_TIMEOUT = 300          # 默认超时（秒）
 MAX_RETRIES = 3                # 最大重试次数
 EMBEDDING_CACHE_TTL = 86400    # Embedding 缓存 TTL（秒）
