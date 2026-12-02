@@ -493,7 +493,8 @@ class Orchestrator:
                 agent_id = generator.generate_and_save(
                     task["description"],
                     task.get("capabilities"),
-                    task.get("model")
+                    task.get("model"),
+                    source_workflow=task.get("source_workflow")
                 )
                 agent_config = registry.get_agent(agent_id)
             
@@ -517,7 +518,8 @@ class Orchestrator:
                 "selected": True,
             }]
             self._record_task_start(task_id, agent_id, task["description"], strategy,
-                                    candidates=candidates)
+                                    candidates=candidates,
+                                    status="planned" if (match_only or self.mode == "plan") else "running")
             
             # 收集 plans 映射（供 feedback 回路按 task_id 记账）
             plans.append({
@@ -577,13 +579,18 @@ class Orchestrator:
     
     def _record_task_start(self, task_id: str, agent_id: str,
                            task_description: str, strategy: str,
-                           candidates: List[Dict] = None):
-        """记录任务开始（含 ledger 字段）。"""
+                           candidates: List[Dict] = None,
+                           status: str = "running"):
+        """记录任务开始（含 ledger 字段）。
+
+        status 参数化：真实执行路径默认 'running'；plan/match_only 路径写 'planned'，
+        避免只做匹配、永不执行的任务永远停在 running。
+        """
         execute_insert("""
             INSERT INTO tasks (task_id, agent_id, timestamp, status, strategy,
                                task_description, candidates)
-            VALUES (?, ?, ?, 'running', ?, ?, ?)
-        """, (task_id, agent_id, datetime.now().isoformat(), strategy,
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (task_id, agent_id, datetime.now().isoformat(), status, strategy,
               task_description, json.dumps(candidates or [], ensure_ascii=False)))
     
     def _get_strategy_reason(self, match_result) -> str:
