@@ -165,3 +165,62 @@ def test_reuse_refreshes_updated_at(tmp_db, monkeypatch):
 
     assert a == b
     assert registry.get_agent(a)["updated_at"] > "2000-01-01T00:00:00"
+
+
+# ============================================================
+# 任务 10：execute() 的 task_id 必须秒内唯一（时间戳碰撞修复）
+# ============================================================
+
+def _same_second_orch(monkeypatch, fixed_ts=1796193598.0):
+    """构造 plan 模式编排器：时间冻结在同一秒，且不触网、不写向量。
+
+    冻结 time.time 是为了让「同一秒内连续两次 execute」可确定复现，
+    而不是靠运气等到两次调用落在同一秒。
+    """
+    import orchestrator as orch_mod
+    import vector_store
+
+    monkeypatch.setattr(vector_store.vector_store, "add_vector", lambda **kw: None)
+    monkeypatch.setattr(orch_mod.time, "time", lambda: fixed_ts)
+
+    fake_agent = {
+        "id": "a-fixed", "name": "fixed", "description": "固定测试 Agent",
+        "capabilities": [], "keywords": [], "role": "assistant",
+        "personality": "严谨", "style": "简洁", "values": ["准确"],
+        "total_tasks": 0, "success_rate": 0.0, "avg_duration": 0.0,
+    }
+    monkeypatch.setattr(orch_mod.registry, "get_agent", lambda agent_id: dict(fake_agent))
+    return Orchestrator(mode="plan")
+
+
+def _execute_twice_same_second(orch):
+    kwargs = dict(agent_id="a-fixed", source_workflow="电力调度系统识别")
+    first = orch.execute("步骤: 备份旧文件", **kwargs)
+    second = orch.execute("步骤: 备份旧文件", **kwargs)
+    return first, second
+
+
+def test_execute_twice_in_same_second_gets_distinct_task_ids(tmp_db, monkeypatch):
+    """同一秒内连续两次 execute 都不得抛异常，且 task_id 必须不同。"""
+    orch = _same_second_orch(monkeypatch)
+    first, second = _execute_twice_same_second(orch)
+
+    assert first["success"] is True
+    assert second["success"] is True
+    assert first["task_id"] != second["task_id"]
+
+
+def test_execute_task_ids_keep_prefix_and_are_unique_in_db(tmp_db, monkeypatch):
+    """两次 execute 落库的 task_id 均保留 task- 前缀、长度合理且互不相同。"""
+    orch = _same_second_orch(monkeypatch)
+    first, second = _execute_twice_same_second(orch)
+
+    rows = execute_query(
+        "SELECT task_id FROM tasks WHERE task_id IN (?, ?)",
+        (first["task_id"], second["task_id"]),
+        fetch="all",
+    )
+    ids = [r["task_id"] for r in rows]
+    assert len(ids) == 2
+    assert len(set(ids)) == 2
+    assert all(tid.startswith("task-") and len(tid) > 6 for tid in ids)

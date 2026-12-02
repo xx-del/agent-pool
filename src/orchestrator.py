@@ -10,6 +10,7 @@ Agent 编排器，支持：
 
 import json
 import time
+import uuid
 from datetime import datetime
 from typing import Dict, List, Any, Optional
 
@@ -92,7 +93,9 @@ class Orchestrator:
             Dict: 执行计划或执行结果
         """
         start_time = time.time()
-        task_id = f"task-{int(start_time)}"
+        # 短随机后缀：秒级时间戳不足以区分同一秒内的连续调用，
+        # 而 tasks.task_id 是主键，重复插入会直接 IntegrityError。
+        task_id = f"task-{int(start_time)}-{uuid.uuid4().hex[:6]}"
         
         # 2026-06-15 孙agent检测：禁止直接创建孙agent
         if context:
@@ -510,7 +513,7 @@ class Orchestrator:
             })
             
             # 生成 task_id 并记录任务开始（tasks 记账）
-            task_id = f"task-{int(time.time() * 1000)}-{idx}"
+            task_id = f"task-{int(time.time() * 1000)}-{idx}-{uuid.uuid4().hex[:6]}"
             candidates = [{
                 "agent_id": agent_id,
                 "similarity": round(float(getattr(match_result, "similarity", 0.0) or 0.0), 4),
