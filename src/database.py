@@ -183,6 +183,7 @@ def init_db() -> None:
         ensure_memory_columns(conn)
         ensure_lineage_columns(conn)
         ensure_tasks_columns(conn)
+        ensure_agents_columns(conn)
 
 
 def get_db_connection() -> sqlite3.Connection:
@@ -409,6 +410,18 @@ def ensure_tasks_columns(conn) -> None:
                           ("candidates", "'[]'")):
         if name not in cols:
             conn.execute(f"ALTER TABLE tasks ADD COLUMN {name} TEXT DEFAULT {default}")
+    conn.commit()
+
+
+def ensure_agents_columns(conn) -> None:
+    """agents 补 task_signature 列与来源签名索引（幂等）。"""
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(agents)").fetchall()]
+    if "task_signature" not in cols:
+        conn.execute("ALTER TABLE agents ADD COLUMN task_signature TEXT")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_agents_signature "
+        "ON agents(source_workflow, task_signature)"
+    )
     conn.commit()
 
 
