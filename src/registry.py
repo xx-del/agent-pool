@@ -308,6 +308,17 @@ class Registry:
         
         return self._row_to_dict(row)
     
+    def touch_agent(self, agent_id: str) -> bool:
+        """刷新 Agent 的 updated_at（复用已存在 Agent 时调用）。
+
+        单条 UPDATE，不动统计与向量：复用不是执行，不应写放大。
+        """
+        rows = execute_update(
+            "UPDATE agents SET updated_at = ? WHERE id = ?",
+            (datetime.now().isoformat(), agent_id)
+        )
+        return rows > 0
+    
     # ============================================================
     # 统计更新
     # ============================================================

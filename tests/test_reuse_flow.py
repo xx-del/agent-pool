@@ -106,3 +106,62 @@ def test_find_by_signature_ignores_inactive(tmp_db, monkeypatch):
     registry.add_agent(_cfg())
     execute_update("UPDATE agents SET status='disabled' WHERE id='a-A'")
     assert registry.find_by_signature("0123456789abcdef", "电力数据") is None
+
+
+# ============================================================
+# 任务 5：generate_and_save 按签名幂等（同签名同工作流不新建）
+# ============================================================
+
+from generator import generator  # noqa: E402
+
+
+def _count_vector_writes(monkeypatch):
+    """替身向量写入的真实调用点（实例方法），返回写入记录列表。
+
+    registry._sync_to_vector_store 与 generator.generate_and_save 都会调用
+    vector_store.vector_store.add_vector，故只统计「新增写入次数」而不假设 1 次。
+    """
+    import vector_store
+    calls = []
+    monkeypatch.setattr(
+        vector_store.vector_store, "add_vector",
+        lambda **kw: calls.append(kw) or True,
+    )
+    return calls
+
+
+def test_second_generate_returns_existing_agent(tmp_db, monkeypatch):
+    """同签名（仅日期不同）+ 同工作流：返回同一 id，且第二次不写向量。"""
+    calls = _count_vector_writes(monkeypatch)
+
+    a = generator.generate_and_save("步骤: 备份旧文件 20261202", source_workflow="电力数据")
+    writes_after_first = len(calls)
+    b = generator.generate_and_save("步骤: 备份旧文件 20261203", source_workflow="电力数据")
+
+    assert writes_after_first > 0
+    assert a == b
+    assert len(calls) == writes_after_first      # 第二次不重复写向量
+
+
+def test_different_workflow_creates_separate_agent(tmp_db, monkeypatch):
+    """同签名不同工作流：互不复用，各自新建。"""
+    _count_vector_writes(monkeypatch)
+
+    a = generator.generate_and_save("步骤: 备份旧文件", source_workflow="电力数据")
+    b = generator.generate_and_save("步骤: 备份旧文件", source_workflow="凭证检测")
+
+    assert a != b
+
+
+def test_reuse_refreshes_updated_at(tmp_db, monkeypatch):
+    """复用路径必须 touch 旧 agent 的 updated_at，而不是留下陈旧时间。"""
+    from database import execute_update
+
+    _count_vector_writes(monkeypatch)
+
+    a = generator.generate_and_save("步骤: 备份旧文件", source_workflow="电力数据")
+    execute_update("UPDATE agents SET updated_at='2000-01-01T00:00:00' WHERE id=?", (a,))
+    b = generator.generate_and_save("步骤: 备份旧文件", source_workflow="电力数据")
+
+    assert a == b
+    assert registry.get_agent(a)["updated_at"] > "2000-01-01T00:00:00"

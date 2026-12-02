@@ -18,6 +18,7 @@ from config import (
     AGENTS_DIR
 )
 from registry import registry
+from database import execute_query
 from vector_store import vector_store
 from templates import template_manager
 from prompt_templates import prompt_template_generator
@@ -47,6 +48,30 @@ def _task_signature(task_description: str) -> str:
     text = _BARE_ID_RE.sub("", text)
     text = re.sub(r"\s+", " ", text).strip()
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _find_reusable_agent(signature: str, source_workflow: Optional[str]) -> Optional[str]:
+    """按任务签名找工作流内的可复用 Agent id。
+
+    有工作流时走 registry.find_by_signature（其内部对双方 trim）；
+    无工作流上下文时只认 source_workflow 为 NULL/空白的历史行——否则会复用
+    任意工作流下的同签名 Agent，破坏任务 4 建立的工作流隔离。
+    """
+    if not signature:
+        return None
+
+    if source_workflow is not None:
+        hit = registry.find_by_signature(signature, source_workflow)
+        return hit["id"] if hit else None
+
+    row: Any = execute_query(
+        "SELECT id FROM agents WHERE task_signature = ? AND status = 'active'"
+        " AND (source_workflow IS NULL OR trim(source_workflow) = '')"
+        " ORDER BY success_rate DESC, COALESCE(last_used, '') DESC LIMIT 1",
+        (signature,),
+        fetch="one",
+    )
+    return row["id"] if row else None
 
 
 class Generator:
@@ -200,6 +225,15 @@ class Generator:
         Returns:
             str: Agent ID
         """
+        # 幂等：同签名 + 同来源工作流已存在就直接复用，不新建、不重复写向量。
+        # 依据：工作流重跑同一步骤时，旧行为每次生成新 agent（签名相同、id 不同），
+        # 长期把 agents 表与向量库撑大且污染匹配。
+        signature = _task_signature(task_description)
+        existing_id = _find_reusable_agent(signature, source_workflow)
+        if existing_id:
+            registry.touch_agent(existing_id)
+            return existing_id
+
         config = self.generate(
             task_description,
             required_capabilities,
