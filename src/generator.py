@@ -75,12 +75,14 @@ def _canonical_task_text(task_description: Optional[str]) -> str:
 
 
 def _task_signature(task_description: str) -> str:
-    """任务签名：归一化描述 → sha256 前 16 位。
+    """任务签名：取规范段 → 归一化 → sha256 前 16 位。
 
     归一化：去开头的 `## 任务` 标题行、去 8 位日期、去 root_<wf>_step_<n> 的 ID、
     去行内 ID 括注、压缩空白。
     步骤身份由「步骤名」承担，不由 ID、运行日期与入口包装头承担，因此同一步骤
     （无论从 hook 还是 CLI 进来、在哪天跑）得到相同签名，不同步骤名得到不同签名。
+    取样范围：从 `步骤:` 标题行起，到围栏外第一个 `---` / `角色:` 行止；
+    尾部追加的补充指令与前置包装头不参与签名。
     """
     text = _canonical_task_text(task_description)[:4000]
     text = _TASK_HEADING_RE.sub("", text, count=1)

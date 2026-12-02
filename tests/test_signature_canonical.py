@@ -70,3 +70,31 @@ def test_canonical_text_keeps_step_body():
     assert "mkdir -p /tmp/wf_test" in canon
     assert "角色" not in canon
     assert TAIL.strip() not in canon
+
+
+def test_matcher_stage0_hits_with_appended_tail(tmp_db, monkeypatch):
+    """CLI 建的 agent，hook 带追加指令来匹配 → 阶段 0 直接 reuse 同一 id。"""
+    import vector_store
+    from generator import generator
+    from matcher import matcher
+
+    monkeypatch.setattr(vector_store.vector_store, "add_vector", lambda **kw: None)
+    agent_id = generator.generate_and_save(CANON, source_workflow="复用验证测试流程")
+    assert agent_id
+
+    result = matcher.match(CANON + TAIL, workflow_context={"workflow_name": "复用验证测试流程"})
+    assert result.strategy == "reuse"
+    assert result.agent_id == agent_id
+    assert result.similarity == 1.0
+
+
+def test_stage0_signature_lookup_misses_for_different_step(tmp_db, monkeypatch):
+    """不同步骤名不得命中同一 agent（防过度归一化）。只查阶段 0 索引，不触发 embedding。"""
+    import vector_store
+    from generator import generator
+
+    monkeypatch.setattr(vector_store.vector_store, "add_vector", lambda **kw: None)
+    assert generator.generate_and_save(CANON, source_workflow="复用验证测试流程")
+
+    other = CANON.replace("准备测试目录", "记录执行日志")
+    assert registry.find_by_signature(_task_signature(other), "复用验证测试流程") is None
