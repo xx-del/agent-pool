@@ -75,7 +75,9 @@ class Registry:
             "evolvable": 1 if agent_data.get("evolvable", True) else 0,
             "optimized_by_evolver": json.dumps(agent_data.get("optimized_by_evolver", [])),
             "is_specialist": agent_data.get("is_specialist", 0),
-            "specialization_domain": agent_data.get("specialization_domain")
+            "specialization_domain": agent_data.get("specialization_domain"),
+            "source_workflow": agent_data.get("source_workflow"),
+            "task_signature": agent_data.get("task_signature")
         }
         
         execute_insert("""
@@ -83,12 +85,14 @@ class Registry:
                 id, name, role, personality, personality_desc, style, style_desc, "values", values_desc, description, model, skills, capabilities,
                 preferences, keywords, field_prompts, created_at, updated_at, last_used,
                 status, total_tasks, success_rate, avg_duration, evolvable,
-                optimized_by_evolver, is_specialist, specialization_domain
+                optimized_by_evolver, is_specialist, specialization_domain,
+                source_workflow, task_signature
             ) VALUES (
                 :id, :name, :role, :personality, :personality_desc, :style, :style_desc, :values, :values_desc, :description, :model, :skills, :capabilities,
                 :preferences, :keywords, :field_prompts, :created_at, :updated_at, :last_used,
                 :status, :total_tasks, :success_rate, :avg_duration, :evolvable,
-                :optimized_by_evolver, :is_specialist, :specialization_domain
+                :optimized_by_evolver, :is_specialist, :specialization_domain,
+                :source_workflow, :task_signature
             )
         """, data)
         
@@ -269,6 +273,40 @@ class Registry:
                 agents.append(agent)
         
         return agents
+    
+    def find_by_signature(self, signature: str, source_workflow: Optional[str] = None,
+                          status: str = "active") -> Optional[Dict[str, Any]]:
+        """
+        按任务签名查找可复用 Agent（可限定来源工作流）
+        
+        复用候选按历史表现排序：success_rate 高者优先，其次最近使用。
+        本方法不改写任何状态（touch 由调用方负责）。
+        
+        Args:
+            signature: 任务签名（normalize 后的稳定 hash）
+            source_workflow: 来源工作流（可选，比较时双方 trim）
+            status: 状态过滤，默认 active
+        
+        Returns:
+            Dict: Agent 数据，无匹配返回 None
+        """
+        if not signature:
+            return None
+        
+        sql = "SELECT * FROM agents WHERE task_signature = ? AND status = ?"
+        params: List[Any] = [signature, status]
+        
+        if source_workflow is not None:
+            sql += " AND trim(source_workflow) = trim(?)"
+            params.append(source_workflow)
+        
+        sql += " ORDER BY success_rate DESC, COALESCE(last_used, '') DESC LIMIT 1"
+        
+        row: Any = execute_query(sql, tuple(params), fetch="one")
+        if row is None:
+            return None
+        
+        return self._row_to_dict(row)
     
     # ============================================================
     # 统计更新
