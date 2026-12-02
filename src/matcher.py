@@ -28,6 +28,7 @@ from config import (
 )
 from registry import registry
 from vector_store import vector_store
+from generator import _task_signature
 from embedding import get_embedding, cosine_similarity
 from task_analyzer import TaskFeatures, task_analyzer
 from specialization import SpecializationDecision, specialization_trigger
@@ -98,6 +99,24 @@ class SmartMatcher:
             MatchResult: 匹配结果
         """
         exclude_ids = exclude_ids or []
+
+        # ========================================
+        # 阶段 0: 任务签名直命中（确定性复用）
+        # ========================================
+        # 同一段步骤描述（日期/ID 归一化后）→ 同一签名。命中即复用，
+        # 不再交给永远达不到 0.60/0.75 阈值的 embedding 匹配。
+        signature = _task_signature(task_description)
+        workflow_name = (workflow_context or {}).get("workflow_name")
+        hit = registry.find_by_signature(signature, workflow_name)
+        if hit and hit["id"] not in exclude_ids:
+            logger.info(f"阶段0: 签名直命中 {hit['id']}")
+            return MatchResult(
+                strategy="reuse",
+                agent_id=hit["id"],
+                similarity=1.0,
+                config=hit,
+                message=f"签名直命中（同步骤复用）: {hit['id']}"
+            )
         
         # ========================================
         # 阶段 1: 任务特征分析
