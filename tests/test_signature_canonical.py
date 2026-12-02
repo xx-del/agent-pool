@@ -65,7 +65,7 @@ def test_empty_input_stable():
 
 def test_canonical_text_keeps_step_body():
     """规范段必须保留步骤名与执行指令（防止过度裁剪把步骤剪成空串）。"""
-    canon = _canonical_task_text(CANON)
+    canon = _canonical_task_text(CANON + TAIL)
     assert "准备测试目录" in canon
     assert "mkdir -p /tmp/wf_test" in canon
     assert "角色" not in canon
@@ -98,3 +98,33 @@ def test_stage0_signature_lookup_misses_for_different_step(tmp_db, monkeypatch):
 
     other = CANON.replace("准备测试目录", "记录执行日志")
     assert registry.find_by_signature(_task_signature(other), "复用验证测试流程") is None
+
+
+# --- 修复轮：正文水平线不得塌缩 + 无终止符的步骤 goal 也必须忽略尾部 ---
+
+def test_body_horizontal_rule_does_not_collapse():
+    """正文里的 --- 不是终止符：其后正文不同的两个文本，签名必须不同。"""
+    a = "## 步骤: 甲\n**做什么**: 同一段\n\n---\n\n**执行指令**: 命令 A"
+    b = "## 步骤: 甲\n**做什么**: 同一段\n\n---\n\n**执行指令**: 命令 B"
+    assert _task_signature(a) != _task_signature(b)
+
+
+NO_RULE_GOAL = (
+    "## 步骤: 归档结果到统一目录 (ID: root_凭证检测_step_9)\n\n"
+    "**做什么**: 将报告复制到统一归档目录\n\n"
+    "**执行指令**:\n```bash\ncp report.json \"$ARCHIVE_DIR/\"\n```\n\n"
+    "**输入**: `batch-login-report.json`\n\n"
+    "**输出**: 统一归档目录"
+)
+
+
+def test_no_terminator_goal_ignores_appended_tail():
+    """真实语料里 6 成步骤 goal 没有 --- 尾标：追加指令仍必须不改变签名。"""
+    assert _task_signature(NO_RULE_GOAL) == _task_signature(NO_RULE_GOAL + TAIL)
+
+
+def test_tilde_fence_is_tracked():
+    """~~~ 围栏与 ``` 同等对待：围栏内的 --- 不终止。"""
+    a = "## 步骤: 甲\n~~~\n---\n~~~\n正文 A\n---\n角色: tester"
+    b = "## 步骤: 甲\n~~~\n---\n~~~\n正文 B\n---\n角色: tester"
+    assert _task_signature(a) != _task_signature(b)

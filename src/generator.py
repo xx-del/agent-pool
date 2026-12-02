@@ -43,13 +43,43 @@ _TASK_HEADING_RE = re.compile(r"^\s*#{1,6}[ \t]*任务[ \t]*[:：]?[ \t]*(?:\r?\
 _STEP_HEADING_RE = re.compile(r"^[ \t]*#{0,6}[ \t]*步骤[ \t]*[:：]", re.MULTILINE)
 # 规范段终止符之一：角色行
 _ROLE_LINE_RE = re.compile(r"^[ \t]*角色[ \t]*[:：]")
+# 围栏起始（``` 或 ~~~）
+_FENCE_PREFIXES = ("```", "~~~")
+# 步骤字段块的首行，如 `**做什么**: ...` / `**执行指令**:`
+_FIELD_LINE_RE = re.compile(r"^[ \t]*\*\*[^*\n]{1,30}\*\*[ \t]*[:：]")
+
+
+def _split_blocks(lines: List[str]) -> List[List[str]]:
+    """按空行切块，但不切在围栏内部。"""
+    blocks: List[List[str]] = []
+    current: List[str] = []
+    in_fence = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith(_FENCE_PREFIXES):
+            in_fence = not in_fence
+            current.append(line)
+            continue
+        if not in_fence and not stripped:
+            if current:
+                blocks.append(current)
+                current = []
+            continue
+        current.append(line)
+    if current:
+        blocks.append(current)
+    return blocks
 
 
 def _canonical_task_text(task_description: Optional[str]) -> str:
     """取任务文本的「步骤规范段」。
 
-    从第一个 `步骤:` 标题行起逐行收集，遇围栏（```）外的 `---` 行或 `角色:` 行终止。
-    这样主 AI 在 goal 尾部追加的补充指令、以及前置包装头（如 `## 任务`）都不参与签名。
+    规则（按顺序）：
+    1. 从第一个 `步骤:` 标题行起取样——丢弃 `## 任务` 之类的前置包装头；
+    2. 围栏（``` / ~~~）外的 `角色:` 行终止；
+    3. 按空行切块（不切围栏内部），只保留到**最后一个** `**字段**:` 块为止——
+       其后追加的补充指令、收尾说明一律丢弃。
+       实测：无 `---` 尾标的步骤 goal（占真实语料 6 成）靠这条规则才能忽略尾部。
     没有 `步骤:` 标题时原样返回——ad-hoc 任务沿用旧的整文取样行为。
     """
     text = task_description or ""
@@ -60,28 +90,35 @@ def _canonical_task_text(task_description: Optional[str]) -> str:
     if not match:
         return text
 
-    kept: List[str] = []
+    lines: List[str] = []
     in_fence = False
     for line in text[match.start():].splitlines():
         stripped = line.strip()
-        if stripped.startswith("```"):
+        if stripped.startswith(_FENCE_PREFIXES):
             in_fence = not in_fence
-            kept.append(line)
+            lines.append(line)
             continue
-        if not in_fence and (stripped == "---" or _ROLE_LINE_RE.match(line)):
+        if not in_fence and _ROLE_LINE_RE.match(line):
             break
-        kept.append(line)
-    return "\n".join(kept).strip()
+        lines.append(line)
+
+    blocks = _split_blocks(lines)
+    last_field = -1
+    for index, block in enumerate(blocks):
+        if block and _FIELD_LINE_RE.match(block[0]):
+            last_field = index
+    kept = blocks[: last_field + 1] if last_field >= 0 else blocks
+    return "\n".join(line for block in kept for line in block).strip()
 
 
-def _task_signature(task_description: str) -> str:
+def _task_signature(task_description: Optional[str]) -> str:
     """任务签名：取规范段 → 归一化 → sha256 前 16 位。
 
     归一化：去开头的 `## 任务` 标题行、去 8 位日期、去 root_<wf>_step_<n> 的 ID、
     去行内 ID 括注、压缩空白。
     步骤身份由「步骤名」承担，不由 ID、运行日期与入口包装头承担，因此同一步骤
     （无论从 hook 还是 CLI 进来、在哪天跑）得到相同签名，不同步骤名得到不同签名。
-    取样范围：从 `步骤:` 标题行起，到围栏外第一个 `---` / `角色:` 行止；
+    取样范围：从 `步骤:` 标题行起，到围栏外 `角色:` 行或最后一个 `**字段**:` 块止；
     尾部追加的补充指令与前置包装头不参与签名。
     """
     text = _canonical_task_text(task_description)[:4000]
