@@ -224,3 +224,53 @@ def test_execute_task_ids_keep_prefix_and_are_unique_in_db(tmp_db, monkeypatch):
     assert len(ids) == 2
     assert len(set(ids)) == 2
     assert all(tid.startswith("task-") and len(tid) > 6 for tid in ids)
+
+
+# ============================================================
+# 任务 11：execute() 与 batch 一致按模式记账（plan→planned，execute→running）
+# ============================================================
+
+def _mode_orch(monkeypatch, mode, fixed_ts=1796193600.0):
+    """按指定 mode 构造编排器：时间冻结、不写向量、不让 registry 触网。"""
+    import orchestrator as orch_mod
+    import vector_store
+
+    monkeypatch.setattr(vector_store.vector_store, "add_vector", lambda **kw: None)
+    monkeypatch.setattr(orch_mod.time, "time", lambda: fixed_ts)
+
+    fake_agent = {
+        "id": "a-fixed", "name": "fixed", "description": "固定测试 Agent",
+        "capabilities": [], "keywords": [], "role": "assistant",
+        "personality": "严谨", "style": "简洁", "values": ["准确"],
+        "total_tasks": 0, "success_rate": 0.0, "avg_duration": 0.0,
+    }
+    monkeypatch.setattr(orch_mod.registry, "get_agent", lambda agent_id: dict(fake_agent))
+    return Orchestrator(mode=mode)
+
+
+def test_execute_in_plan_mode_records_planned(tmp_db, monkeypatch):
+    """plan 模式的 execute() 只产出计划、不真正执行，记账状态必须是 planned。"""
+    orch = _mode_orch(monkeypatch, mode="plan")
+    result = orch.execute(
+        "步骤: 备份旧文件",
+        agent_id="a-fixed",
+        source_workflow="电力调度系统识别",
+    )
+
+    row = execute_query(
+        "SELECT status FROM tasks WHERE task_id=?", (result["task_id"],), fetch="one")
+    assert row["status"] == "planned"
+
+
+def test_execute_in_execute_mode_keeps_running(tmp_db, monkeypatch):
+    """execute 模式是真实执行路径，初始记账仍必须是 running（不能变成 planned）。"""
+    orch = _mode_orch(monkeypatch, mode="execute")
+    result = orch.execute(
+        "步骤: 备份旧文件",
+        agent_id="a-fixed",
+        source_workflow="电力调度系统识别",
+    )
+
+    row = execute_query(
+        "SELECT status FROM tasks WHERE task_id=?", (result["task_id"],), fetch="one")
+    assert row["status"] == "running"

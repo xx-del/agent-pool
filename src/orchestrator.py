@@ -235,7 +235,10 @@ class Orchestrator:
         print(f"[Orchestrator] 使用 Agent: {agent_id}")
         
         # 3. 记录任务开始
-        self._record_task_start(task_id, agent_id, task_description, match_result.strategy)
+        # plan 模式只产出计划、永不执行，与 batch_execute 保持一致记 'planned'，
+        # 否则工作任务行会永远停在 running 成为僵尸；execute 才是真实执行路径。
+        self._record_task_start(task_id, agent_id, task_description, match_result.strategy,
+                                status="planned" if self.mode == "plan" else "running")
 
         # 4. 分析任务复杂度（2026-06-14 Phase 2新增）
         from task_analyzer import task_analyzer
