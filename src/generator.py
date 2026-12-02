@@ -5,6 +5,7 @@ Agent Pool - Generator 模块
 生成新的 Agent 配置。
 """
 
+import hashlib
 import json
 import random
 import re
@@ -20,6 +21,32 @@ from registry import registry
 from vector_store import vector_store
 from templates import template_manager
 from prompt_templates import prompt_template_generator
+
+
+# 匹配 root_<工作流>_step_<n> 形式的步骤 ID（工作流名可含中文）
+_STEP_ID_RE = re.compile(r"root_[A-Za-z0-9_\u4e00-\u9fa5]+_step_\d+")
+# 形如 (ID: ...) 的行内 ID 括注，连同括号整体删除
+_INLINE_ID_RE = re.compile(r"[\(\（][^)\）]*\bID\s*[:：][^)\）]*[\)\）]")
+# 8 位日期（20xxxxxx）。用数字边界而非 \b：\b 在中文相邻时不成立
+_DATE_RE = re.compile(r"(?<!\d)20\d{6}(?!\d)")
+# 残留的 "ID: xxx"（无括号）
+_BARE_ID_RE = re.compile(r"\bID\s*[:：]\s*[^\s\)\），,。；;]*")
+
+
+def _task_signature(task_description: str) -> str:
+    """任务签名：归一化描述 → sha256 前 16 位。
+
+    归一化：去 8 位日期、去 root_<wf>_step_<n> 的 ID、去行内 ID 括注、压缩空白。
+    步骤身份由「步骤名」承担，不由 ID 与运行日期承担，因此同一步骤在不同日期
+    得到相同签名，不同步骤名得到不同签名。
+    """
+    text = (task_description or "")[:4000]
+    text = _INLINE_ID_RE.sub("", text)
+    text = _STEP_ID_RE.sub("", text)
+    text = _DATE_RE.sub("", text)
+    text = _BARE_ID_RE.sub("", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 class Generator:
