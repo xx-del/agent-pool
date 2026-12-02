@@ -25,6 +25,7 @@ import argparse
 import json
 import re
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -50,9 +51,16 @@ def _count(sql: str, params: tuple) -> int:
     return int(row["c"]) if row else 0
 
 
-def _parse_ts_filter(older_than_hours: int) -> str:
-    """SQLite 相对时间修饰符，例：-24 hours。"""
-    return f"-{int(older_than_hours)} hours"
+def _local_cutoff(older_than_hours: int) -> str:
+    """本地时区 cutoff，返回 naive ISO 文本。
+
+    tasks.timestamp 写入的是**本地时间**的 ISO 文本（如 2026-01-01T00:00:00），
+    而 SQLite 的 datetime('now') 是 **UTC**。两者直接比较会整体偏移一个时区差
+    （实测 CST 下 1h 阈值少算约 580 行），所以 cutoff 一律在 Python 侧按本地
+    时间算好再作为参数传入，库里只做 datetime(?) 解析，不混用两套时区语义。
+    """
+    cutoff = datetime.now() - timedelta(hours=int(older_than_hours))
+    return cutoff.strftime("%Y-%m-%dT%H:%M:%S")
 
 
 def run(db_path: Path, status: str = "running", to_status: str = "abandoned",
@@ -60,14 +68,15 @@ def run(db_path: Path, status: str = "running", to_status: str = "abandoned",
     """统计并（可选）更新超期任务，返回 {scanned, would_update, updated, to_status}。"""
     _bind_db(db_path)
 
-    modifier = _parse_ts_filter(older_than_hours)
+    cutoff = _local_cutoff(older_than_hours)
     # datetime(timestamp)：tasks.timestamp 是 ISO 文本（形如 2026-01-01T00:00:00），
     # 直接字符串比较会因 'T' 与空格的大小关系在“同一天”上误判，故统一交给 SQLite 解析。
+    # 两侧都是本地时间（cutoff 来自 Python），不再使用 datetime('now') 的 UTC 语义。
     where = (
         "status = ? AND timestamp IS NOT NULL "
-        "AND datetime(timestamp) < datetime('now', ?)"
+        "AND datetime(timestamp) < datetime(?)"
     )
-    params = (status, modifier)
+    params = (status, cutoff)
 
     scanned = _count("SELECT COUNT(*) AS c FROM tasks WHERE status = ?", (status,))
     would_update = _count(f"SELECT COUNT(*) AS c FROM tasks WHERE {where}", params)

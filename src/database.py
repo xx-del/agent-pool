@@ -414,13 +414,20 @@ def ensure_tasks_columns(conn) -> None:
 
 
 def ensure_agents_columns(conn) -> None:
-    """agents 补 task_signature 列与来源签名索引（幂等）。"""
+    """agents 补 task_signature 列与签名相关索引（幂等）。"""
     cols = [r[1] for r in conn.execute("PRAGMA table_info(agents)").fetchall()]
     if "task_signature" not in cols:
         conn.execute("ALTER TABLE agents ADD COLUMN task_signature TEXT")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_agents_signature "
         "ON agents(source_workflow, task_signature)"
+    )
+    # 匹配查询实际形状：WHERE task_signature=? AND status='active'
+    # [AND trim(source_workflow)=?] ORDER BY success_rate DESC
+    # 前导列是 source_workflow 的 idx_agents_signature 用不上，单独补一条。
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_agents_task_signature "
+        "ON agents(task_signature, status)"
     )
     conn.commit()
 

@@ -50,6 +50,32 @@ def test_dry_run_reports_without_writing(tmp_db):
     assert _count("SELECT COUNT(*) c FROM tasks WHERE status='abandoned'") == 0
 
 
+def test_local_time_threshold_matches_local_timestamp(tmp_db):
+    """1 小时前（本地时间）的 running 行：0h 阈值必须选中，2h 阈值必须不选中。
+
+    回归 8h 时区偏移：旧实现用 datetime('now')（UTC）与本地 ISO 时间戳比较，
+    本地时间比 UTC 早 8h，导致 1h 阈值下的行被误判为「未到期」。
+    """
+    import datetime as dt
+    import database
+
+    ts = (dt.datetime.now() - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S")
+    database.execute_insert(
+        "INSERT INTO tasks (task_id, agent_id, timestamp, status) VALUES (?,?,?,?)",
+        ("task-local-1h", "a-1", ts, "running"))
+
+    def run(hours):
+        out = subprocess.run(
+            [sys.executable, str(SCRIPT), "--db", str(tmp_db),
+             "--older-than-hours", str(hours), "--json"],
+            capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
+
+    assert run(0)["would_update"] == 1
+    assert run(2)["would_update"] == 0
+
+
 def test_apply_marks_abandoned(tmp_db):
     """--apply：3 行 running → abandoned，success 行保持原状。"""
     _seed(tmp_db)
