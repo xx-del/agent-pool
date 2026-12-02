@@ -1,6 +1,6 @@
 """任务签名 _task_signature 的纯函数测试。"""
 
-from generator import _task_signature
+from generator import _task_signature, generator
 
 
 def test_same_step_different_date_same_signature():
@@ -26,3 +26,26 @@ def test_whitespace_is_normalized():
 def test_signature_is_16_hex_chars():
     s = _task_signature("任意任务描述")
     assert len(s) == 16 and all(c in "0123456789abcdef" for c in s)
+
+
+# --- generate() 契约：description 保留任务原文，签名/来源工作流进 config ---
+
+TASK = ("## 步骤: 解析日期范围 (ID: root_电力数据_step_1)\n"
+        "**做什么**: 解析用户输入的日期，确定要处理的日期列表")
+
+
+def test_description_keeps_task_text():
+    cfg = generator.generate(TASK, source_workflow="电力数据")
+    assert cfg["description"].startswith("## 步骤: 解析日期范围")
+    assert "通用任务" not in cfg["description"]
+
+
+def test_config_carries_signature_and_workflow():
+    cfg = generator.generate(TASK, source_workflow="电力数据")
+    assert cfg["task_signature"] and len(cfg["task_signature"]) == 16
+    assert cfg["source_workflow"] == "电力数据"
+
+
+def test_profile_keywords_still_present():
+    cfg = generator.generate(TASK, source_workflow="电力数据")
+    assert cfg["keywords"]  # 画像关键词仍进 keywords
