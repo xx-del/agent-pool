@@ -82,7 +82,8 @@ def cmd_execute(args):
         args.description,
         required_capabilities=args.capabilities.split(",") if args.capabilities else None,
         model=args.model,
-        timeout=args.timeout
+        timeout=args.timeout,
+        source_workflow=getattr(args, "source_workflow", None)
     )
     
     # 构建符合 SKILL.md 描述的返回格式（默认输出）
@@ -358,6 +359,15 @@ def cmd_execute_batch(args):
         print(f"错误: JSON 解析失败 - {e}")
         sys.exit(1)
     
+    # CLI 级 --source-workflow 注入每个 task（task 自带值优先，缺省时保持原字典不变）
+    cli_workflow = getattr(args, "source_workflow", None)
+    if cli_workflow:
+        tasks = [
+            dict(t, source_workflow=t.get("source_workflow") or cli_workflow)
+            if isinstance(t, dict) else t
+            for t in tasks
+        ]
+
     # 智能编排
     orch = Orchestrator(mode='plan')
     result = orch.batch_execute(tasks, parallel=args.parallel, match_only=args.match_only)
@@ -380,7 +390,8 @@ def cmd_execute_full(args):
         args.description,
         required_capabilities=args.capabilities.split(",") if args.capabilities else None,
         model=args.model,
-        timeout=args.timeout
+        timeout=args.timeout,
+        source_workflow=getattr(args, "source_workflow", None)
     )
     
     print(f"\n[execute-full] 执行计划已生成:")
@@ -440,6 +451,7 @@ def main():
     exec_parser.add_argument("--timeout", type=int, default=300, help="超时时间")
     exec_parser.add_argument("--verbose", "-v", action="store_true", help="详细输出")
     exec_parser.add_argument("--json", action="store_true", help="输出 JSON 格式（包含 pending_instructions 和 execution 字段）")
+    exec_parser.add_argument("--source-workflow", default=None, help="来源工作流名称（用于专家匹配隔离）")
     
     # generate
     gen_parser = subparsers.add_parser("generate", help="生成 Agent")
@@ -462,6 +474,7 @@ def main():
     full_parser.add_argument("--capabilities", help="所需能力(逗号分隔)")
     full_parser.add_argument("--model", help="模型名称")
     full_parser.add_argument("--timeout", type=int, default=300, help="超时时间")
+    full_parser.add_argument("--source-workflow", default=None, help="来源工作流名称（用于专家匹配隔离）")
     full_parser.add_argument("--no-feedback", dest="auto_feedback", action="store_false", help="禁用自动 Feedback")
     full_parser.set_defaults(auto_feedback=True)
     
@@ -471,6 +484,7 @@ def main():
     batch_parser.add_argument("--parallel", action="store_true", default=True, help="并行执行(默认True)")
     batch_parser.add_argument("--match-only", action="store_true", help="只匹配不创建Agent(hook场景用)")
     batch_parser.add_argument("--json", action="store_true", help="输出JSON格式")
+    batch_parser.add_argument("--source-workflow", default=None, help="来源工作流名称（注入每个 task，task 自带值优先）")
     
     # complete-task
     complete_parser = subparsers.add_parser("complete-task", help="标记任务完成")
