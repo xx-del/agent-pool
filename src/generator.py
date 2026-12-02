@@ -7,6 +7,7 @@ Agent Pool - Generator 模块
 
 import hashlib
 import json
+import logging
 import random
 import re
 from datetime import datetime
@@ -23,6 +24,8 @@ from vector_store import vector_store
 from templates import template_manager
 from prompt_templates import prompt_template_generator
 
+logger = logging.getLogger(__name__)
+
 
 # 匹配 root_<工作流>_step_<n> 形式的步骤 ID（工作流名可含中文）
 _STEP_ID_RE = re.compile(r"root_[A-Za-z0-9_\u4e00-\u9fa5]+_step_\d+")
@@ -32,16 +35,21 @@ _INLINE_ID_RE = re.compile(r"[\(\（][^)\）]*\bID\s*[:：][^)\）]*[\)\）]")
 _DATE_RE = re.compile(r"(?<!\d)20\d{6}(?!\d)")
 # 残留的 "ID: xxx"（无括号）
 _BARE_ID_RE = re.compile(r"\bID\s*[:：]\s*[^\s\)\），,。；;]*")
+# 文本开头的 `## 任务` 标题行（hook 入口带、CLI 入口不带）。只认「整行仅标题」的形式：
+# 其后必须是换行 / '#'（下一段标题紧贴）/ 文本结束，避免误吃 "## 任务清单" 这类真实内容。
+_TASK_HEADING_RE = re.compile(r"^\s*#{1,6}[ \t]*任务[ \t]*[:：]?[ \t]*(?:\r?\n|(?=#)|$)")
 
 
 def _task_signature(task_description: str) -> str:
     """任务签名：归一化描述 → sha256 前 16 位。
 
-    归一化：去 8 位日期、去 root_<wf>_step_<n> 的 ID、去行内 ID 括注、压缩空白。
-    步骤身份由「步骤名」承担，不由 ID 与运行日期承担，因此同一步骤在不同日期
-    得到相同签名，不同步骤名得到不同签名。
+    归一化：去开头的 `## 任务` 标题行、去 8 位日期、去 root_<wf>_step_<n> 的 ID、
+    去行内 ID 括注、压缩空白。
+    步骤身份由「步骤名」承担，不由 ID、运行日期与入口包装头承担，因此同一步骤
+    （无论从 hook 还是 CLI 进来、在哪天跑）得到相同签名，不同步骤名得到不同签名。
     """
     text = (task_description or "")[:4000]
+    text = _TASK_HEADING_RE.sub("", text, count=1)
     text = _INLINE_ID_RE.sub("", text)
     text = _STEP_ID_RE.sub("", text)
     text = _DATE_RE.sub("", text)
@@ -231,6 +239,8 @@ class Generator:
         signature = _task_signature(task_description)
         existing_id = _find_reusable_agent(signature, source_workflow)
         if existing_id:
+            self._record_config_drift(existing_id, task_description,
+                                      required_capabilities, model)
             registry.touch_agent(existing_id)
             return existing_id
 
@@ -257,6 +267,52 @@ class Generator:
         
         return agent_id
     
+    def _resolved_capabilities(self, task_description: str,
+                               required_capabilities: List[str] = None) -> List[str]:
+        """按 generate() 的落库口径折算 capabilities。
+
+        generate() 存的是模板推荐能力（required_capabilities 只参与选型、不直接入库），
+        漂移比较必须用同一口径，否则「传了能力但模板没变」会被误报成漂移。
+        """
+        template_rec = template_manager.recommend_template(task_description, required_capabilities)
+        return list(template_rec.get("capabilities") or required_capabilities or [])
+
+    def _record_config_drift(self, agent_id: str, task_description: str,
+                             required_capabilities: List[str] = None,
+                             model: str = None) -> Dict[str, Any]:
+        """签名命中但「此刻重新生成会得到不同配置」时告警并落盘。
+
+        复用是已裁定行为：这里只观察，不新建、不改返回值。漂移项写入旧 agent 的
+        preferences['config_drift']（形如 {"model": [旧, 新]}），供人工/evolver 后续裁决。
+        """
+        old_agent = registry.get_agent(agent_id) or {}
+        if not old_agent:  # 行已消失（并发删除）：没有可比较的旧配置
+            return {}
+        drift: Dict[str, Any] = {}
+
+        old_model = old_agent.get("model")
+        new_model = model or DEFAULT_MODEL
+        if old_model and old_model != new_model:
+            drift["model"] = [old_model, new_model]
+
+        old_caps = sorted(set(old_agent.get("capabilities") or []))
+        new_caps = sorted(set(self._resolved_capabilities(task_description, required_capabilities)))
+        if old_caps != new_caps:
+            drift["capabilities"] = [old_caps, new_caps]
+
+        if not drift:
+            return {}
+
+        prefs = old_agent.get("preferences")
+        prefs = dict(prefs) if isinstance(prefs, dict) else {}
+        prefs["config_drift"] = drift
+        registry.update_agent(agent_id, {"preferences": prefs})
+        logger.warning(
+            "签名命中但配置漂移: agent_id=%s workflow=%s drift=%s（仍复用旧 agent）",
+            agent_id, old_agent.get("source_workflow"), drift,
+        )
+        return drift
+
     def _infer_capabilities(self, task_description: str) -> List[str]:
         """
         从任务描述推断所需能力
