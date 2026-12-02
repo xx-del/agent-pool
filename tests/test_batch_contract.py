@@ -19,7 +19,8 @@ def test_batch_execute_returns_plans_and_records_tasks(tmp_db):
         assert plan["strategy"] in ("reuse", "borrow", "generate", "reuse_specialist", "create_specialist")
         assert plan["description"] == tasks[i]["description"]
         rows = execute_query("SELECT * FROM tasks WHERE task_id = ?", (plan["task_id"],))
-        assert rows and rows[0]["status"] == "running"
+        # plan 模式只产出计划、不执行任务，记账行状态为 planned（R8）
+        assert rows and rows[0]["status"] == "planned"
         assert rows[0]["agent_id"] == plan["agent_id"]
         # —— 新增：ledger 字段 ——
         assert rows[0]["task_description"] == tasks[i]["description"]

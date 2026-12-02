@@ -109,7 +109,10 @@ def test_match_only_serial_returns_task_plans(tmp_db):
 
 
 def test_match_only_records_tasks_without_create_side_effect(tmp_db):
-    """match_only=True 仍写 tasks 记账行（description/candidates），但 agents/vectors 不增。"""
+    """match_only=True 仍写 tasks 记账行（status=planned、description/candidates），但 agents/vectors 不增。
+
+    plan/match_only 从未真正执行任务，记账行状态必须收口为 planned，不得写 running（R8）。
+    """
     from database import execute_query as eq
     orch = Orchestrator(mode="plan")
     result = orch.batch_execute(
@@ -118,5 +121,5 @@ def test_match_only_records_tasks_without_create_side_effect(tmp_db):
     )
     task_id = result["plans"][0]["task_id"]
     row = eq("SELECT status, task_description FROM tasks WHERE task_id=?", (task_id,))[0]
-    assert row["status"] == "running"
+    assert row["status"] == "planned"
     assert row["task_description"] == "列出当前目录文件"
