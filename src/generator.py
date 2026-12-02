@@ -39,6 +39,40 @@ _BARE_ID_RE = re.compile(r"\bID\s*[:：]\s*[^\s\)\），,。；;]*")
 # 其后必须是换行 / '#'（下一段标题紧贴）/ 文本结束，避免误吃 "## 任务清单" 这类真实内容。
 _TASK_HEADING_RE = re.compile(r"^\s*#{1,6}[ \t]*任务[ \t]*[:：]?[ \t]*(?:\r?\n|(?=#)|$)")
 
+# 步骤头：`## 步骤: 名称` / `步骤：名称`（允许 0-6 个 #）
+_STEP_HEADING_RE = re.compile(r"^[ \t]*#{0,6}[ \t]*步骤[ \t]*[:：]", re.MULTILINE)
+# 规范段终止符之一：角色行
+_ROLE_LINE_RE = re.compile(r"^[ \t]*角色[ \t]*[:：]")
+
+
+def _canonical_task_text(task_description: Optional[str]) -> str:
+    """取任务文本的「步骤规范段」。
+
+    从第一个 `步骤:` 标题行起逐行收集，遇围栏（```）外的 `---` 行或 `角色:` 行终止。
+    这样主 AI 在 goal 尾部追加的补充指令、以及前置包装头（如 `## 任务`）都不参与签名。
+    没有 `步骤:` 标题时原样返回——ad-hoc 任务沿用旧的整文取样行为。
+    """
+    text = task_description or ""
+    if not text:
+        return ""
+
+    match = _STEP_HEADING_RE.search(text)
+    if not match:
+        return text
+
+    kept: List[str] = []
+    in_fence = False
+    for line in text[match.start():].splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            kept.append(line)
+            continue
+        if not in_fence and (stripped == "---" or _ROLE_LINE_RE.match(line)):
+            break
+        kept.append(line)
+    return "\n".join(kept).strip()
+
 
 def _task_signature(task_description: str) -> str:
     """任务签名：归一化描述 → sha256 前 16 位。
@@ -48,7 +82,7 @@ def _task_signature(task_description: str) -> str:
     步骤身份由「步骤名」承担，不由 ID、运行日期与入口包装头承担，因此同一步骤
     （无论从 hook 还是 CLI 进来、在哪天跑）得到相同签名，不同步骤名得到不同签名。
     """
-    text = (task_description or "")[:4000]
+    text = _canonical_task_text(task_description)[:4000]
     text = _TASK_HEADING_RE.sub("", text, count=1)
     text = _INLINE_ID_RE.sub("", text)
     text = _STEP_ID_RE.sub("", text)
