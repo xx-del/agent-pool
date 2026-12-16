@@ -72,8 +72,8 @@ class TestGoalConcise:
 class TestContextStructured:
     """Task 2: context 结构化"""
 
-    def test_context_contains_field_prompts(self):
-        """context 包含 field_prompts"""
+    def test_context_drops_field_prompts(self):
+        """context 不再注入 field_prompts / missing_fields / field_completion_instruction"""
         from hermes_client import HermesClient
         client = HermesClient(mode="plan")
         agent_config = {
@@ -81,17 +81,14 @@ class TestContextStructured:
             "field_prompts": json.dumps({
                 "personality": {"options": ["thorough", "concise"]}
             }),
-            "personality": None,
-            "style": None,
-            "values": None,
+            "personality": None, "style": None, "values": None,
         }
         task = {"description": "测试"}
         result = client.spawn_subagent(agent_config, task, agent_config)
-        ctx_str = result.get("params", {}).get("context", "{}")
-        ctx = json.loads(ctx_str)
-        assert "field_prompts" in ctx
-        assert "missing_fields" in ctx
-        assert "personality" in ctx["missing_fields"]
+        ctx = json.loads(result.get("params", {}).get("context") or "{}")
+        assert "field_prompts" not in ctx
+        assert "missing_fields" not in ctx
+        assert "field_completion_instruction" not in ctx
 
     def test_context_contains_workflow_info(self):
         """context 透传工作流信息"""

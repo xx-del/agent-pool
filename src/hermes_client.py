@@ -356,31 +356,6 @@ class HermesClient:
                 except:
                     context_data["user_context"] = str(task["context"])
         
-        # 注入 Agent 字段补全信息（供主 AI 查表推断用）
-        if agent_config.get("field_prompts"):
-            try:
-                fp = json.loads(agent_config["field_prompts"]) \
-                    if isinstance(agent_config["field_prompts"], str) \
-                    else agent_config["field_prompts"]
-                context_data["field_prompts"] = fp
-            except:
-                pass
-        
-        # 检测缺失字段
-        missing = []
-        for field in ["personality", "style", "values"]:
-            val = agent_config.get(field)
-            if val is None or val == "" or val == "None":
-                missing.append(field)
-        if missing:
-            context_data["missing_fields"] = missing
-            context_data["field_completion_instruction"] = (
-                "执行前，从 context.field_prompts 查表推断缺失字段值：\n"
-                "1. 根据 task_type 找到推荐的 personality/style/values\n"
-                "2. 输出 [FIELD_COMPLETION]{\"personality\": \"xxx\"}[/FIELD_COMPLETION]\n"
-                "3. 然后执行实际任务"
-            )
-        
         return json.dumps(context_data, ensure_ascii=False) if context_data else None
     
     def _infer_toolsets(self, capabilities: List[str]) -> List[str]:
