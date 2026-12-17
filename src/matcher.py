@@ -402,11 +402,16 @@ class SmartMatcher:
                                     required_capabilities: List[str]) -> Dict:
         """为专家创建尝试借用配置"""
         # 查找相似 Agent 作为基础
-        search_results = vector_store.search_by_description(
-            task_description,
-            capabilities=required_capabilities,
-            limit=5
-        )
+        # 兜底：embedding 源头不可用（Ollama 挂/500）时降级为基础模板，不抛穿 match()
+        try:
+            search_results = vector_store.search_by_description(
+                task_description,
+                capabilities=required_capabilities,
+                limit=5
+            )
+        except Exception as e:
+            logger.error(f"  专家借用搜索失败: {e}，降级为基础专家配置")
+            search_results = []
         
         if search_results:
             best = search_results[0]
