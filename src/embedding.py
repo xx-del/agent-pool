@@ -121,7 +121,8 @@ def get_embedding(text: str, use_cache: bool = True) -> np.ndarray:
     client = get_ollama_client()
     response = client.embeddings(
         model=EMBEDDING_MODEL,
-        prompt=text
+        prompt=text,
+        keep_alive=-1
     )
     
     embedding = np.array(response["embedding"], dtype=np.float32)
