@@ -36,3 +36,16 @@ def test_cache_hit_skips_api_call(tmp_db, fake_ollama):
     calls_after_first = len(fake_ollama.calls)
     embedding_mod.get_embedding("缓存命中测试文本", use_cache=True)
     assert len(fake_ollama.calls) == calls_after_first
+
+
+def test_long_prompt_truncated_before_send(fake_ollama):
+    embedding_mod.get_embedding("分析以下资产并分类。" * 1000, use_cache=False)
+    assert len(fake_ollama.calls[0]["prompt"]) == 1000
+
+
+def test_cache_key_derived_from_full_text(tmp_db, fake_ollama):
+    text = "长任务描述" * 800
+    embedding_mod.get_embedding(text, use_cache=True)
+    assert len(fake_ollama.calls[0]["prompt"]) == 1000
+    cached = embedding_mod.get_embedding_from_cache(embedding_mod.generate_cache_key(text))
+    assert cached is not None

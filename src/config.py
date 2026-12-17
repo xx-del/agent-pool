@@ -56,6 +56,7 @@ OLD_HISTORY_FILE = OLD_POOL_DIR / "history.jsonl"
 # 模型配置
 # ============================================================
 EMBEDDING_MODEL = "nomic-embed-text"  # Ollama embedding 模型
+EMBEDDING_MAX_QUERY_CHARS = 1000  # 发送前截断；nomic 2048 token 上限，中文≈1.5 token/字
 EMBEDDING_DIM = 768                    # 向量维度
 
 DEFAULT_MODEL = "glm-5"               # 默认 Agent 模型

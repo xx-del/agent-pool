@@ -13,7 +13,8 @@ from datetime import datetime
 from config import (
     EMBEDDING_MODEL,
     EMBEDDING_DIM,
-    EMBEDDING_CACHE_TTL
+    EMBEDDING_CACHE_TTL,
+    EMBEDDING_MAX_QUERY_CHARS
 )
 from database import (
     db_cursor,
@@ -117,11 +118,11 @@ def get_embedding(text: str, use_cache: bool = True) -> np.ndarray:
         if cached is not None:
             return cached
     
-    # 调用 Ollama API
+    # 调用 Ollama API（截断只发生在发送层，cache key 仍基于完整原文本）
     client = get_ollama_client()
     response = client.embeddings(
         model=EMBEDDING_MODEL,
-        prompt=text,
+        prompt=text[:EMBEDDING_MAX_QUERY_CHARS],
         keep_alive=-1
     )
     
