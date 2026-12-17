@@ -471,9 +471,13 @@ class SmartMatcher:
         # 3. 如果增强搜索无结果，回退到描述搜索
         if not comprehensive_results:
             logger.info("回退到描述搜索...")
-            comprehensive_results = self._fallback_description_search(
-                task_description, required_capabilities
-            )
+            try:
+                comprehensive_results = self._fallback_description_search(
+                    task_description, required_capabilities
+                )
+            except Exception as e:
+                logger.error(f"  描述搜索失败: {e}，降级为生成新 Agent")
+                comprehensive_results = []
         
         # 4. 工作流优先：如果有工作流上下文，优先同工作流 agent
         if workflow_name and comprehensive_results:
